@@ -227,7 +227,6 @@ app.get("/state", (_, res) => {
   });
 });
 app.get("/install", (req, res) => {
-  need(secure, "Set TRAYS_URL to HTTPS before distributing the client.");
   const client = fs
     .readFileSync("sync.ps1", "utf8")
     .replace("TRAYS_ORIGIN", origin)
@@ -352,7 +351,6 @@ app.post("/change", async (req, res) => {
       break;
     }
     case "azure": {
-      need(secure, "Use HTTPS to connect Microsoft 365.");
       const guid = /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i;
       need(
         guid.test(b.client) &&
@@ -370,8 +368,14 @@ app.post("/change", async (req, res) => {
         selected: [],
         mode: "Inventory",
       });
-      req.session.state = token();
       save("Microsoft credentials changed. Review assignments.", true);
+      if (!secure) {
+        // LAN HTTP origins cannot receive Entra web redirects. Use prior tenant consent.
+        await syncing;
+        await sync();
+        return res.json({});
+      }
+      req.session.state = token();
       return res.json({
         url:
           "https://login.microsoftonline.com/" +
@@ -477,17 +481,8 @@ app.post("/change", async (req, res) => {
 app.use((err, req, res, next) =>
   res.status(400).type("text").send(err.message),
 );
-const server =
-  env.DIRECT_TLS === "true"
-    ? require("node:https").createServer(
-        {
-          cert: fs.readFileSync("/data/fullchain.pem"),
-          key: fs.readFileSync("/data/privkey.pem"),
-        },
-        app,
-      )
-    : require("node:http").createServer(app);
-server.listen(Number(env.PORT || 3000), env.LISTEN || "127.0.0.1", () =>
+const server = require("node:http").createServer(app);
+server.listen(Number(env.PORT || 632), env.LISTEN || "127.0.0.1", () =>
   console.log("Trays · " + origin),
 );
 sync();

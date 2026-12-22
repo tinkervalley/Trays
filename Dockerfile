@@ -14,5 +14,5 @@ COPY package*.json ./
 RUN npm ci --omit=dev
 COPY public public
 COPY integrations.js server.js policy.js bootstrap.ps1 sync.ps1 ./
-EXPOSE 3000 631 5353/udp
+EXPOSE 632 631 5353/udp
 ENTRYPOINT ["/usr/bin/tini","--","/root/start.sh"]

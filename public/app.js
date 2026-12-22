@@ -380,17 +380,12 @@ function deployment() {
         "<p>Install the computer and user tasks from one startup script. Each client checks in every " +
           s.interval +
           " minutes.</p>" +
-          (s.origin.startsWith("https:")
-            ? '<a class="button primary" href="/install">' +
-              icon("download") +
-              "Download Install-Trays.ps1</a>"
-            : notice(
-                "Use an HTTPS public URL to enable the GPO download.",
-                true,
-              )) +
-          "<ol><li>Confirm that clients trust the certificate for <code>" +
+          '<a class="button primary" href="/install">' +
+          icon("download") +
+          "Download Install-Trays.ps1</a>" +
+          "<ol><li>Confirm that clients can reach <code>" +
           e(s.origin) +
-          "</code> and can reach <code>" +
+          "</code> and <code>" +
           e(s.endpoint) +
           "</code>.</li><li>In Group Policy Management, create a GPO named Trays and link it to the pilot computer OU.</li><li>Edit <b>Computer Configuration → Policies → Windows Settings → Scripts → Startup → PowerShell Scripts</b>.</li><li>Choose Show Files, copy Install-Trays.ps1 there and add it with no parameters. Restrict write access to administrators. Sign it if your execution policy requires it.</li><li>Restart a pilot PC and sign in. Check Task Scheduler for Trays - Computer and Trays - User, then check " +
           link("computers", "Reports") +
@@ -515,9 +510,13 @@ function settings() {
     "</div>" +
     card(
       "Microsoft 365",
-      "<p>Register a single-tenant web application in Microsoft Entra. Grant Graph application permissions GroupMember.Read.All, User.Read.All and Device.Read.All. Set the web redirect URI to</p><pre>" +
-        e(s.origin) +
-        "/consent</pre><p>Connecting new credentials resets group selection and returns to inventory mode. Sign in with a tenant administrator to grant consent.</p>" +
+      "<p>Register a single-tenant application in Microsoft Entra. Add Graph application permissions GroupMember.Read.All, User.Read.All and Device.Read.All.</p>" +
+        (s.origin.startsWith("https:")
+          ? "<p>Set the web redirect URI to</p><pre>" +
+            e(s.origin) +
+            "/consent</pre><p>Sign in with a tenant administrator to grant consent.</p>"
+          : "<p>In Entra, open App registrations → your application → API permissions → Grant admin consent. No redirect URI is needed. HTTP sends the secret in clear text. Use a trusted network or a reverse proxy.</p>") +
+        "<p>Connecting new credentials resets group selection and returns to inventory mode.</p>" +
         form(
           "azure",
           input("tenant", "Tenant ID", s.tenant) +
@@ -529,7 +528,9 @@ function settings() {
               "password",
               'required autocomplete="new-password"',
             ),
-          "Connect with Microsoft",
+          s.origin.startsWith("https:")
+            ? "Connect with Microsoft"
+            : "Save and sync groups",
         ),
     ) +
     (s.configured

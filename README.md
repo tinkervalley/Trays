@@ -6,7 +6,7 @@ Run CUPS, Avahi, AirPrint discovery and an IPP deployment console in one Linux D
 
 ## Start the server
 
-Use a Linux host with Docker Engine and Compose v2, a stable DNS record and a certificate trusted by clients. Use host networking for multicast. Avoid conflicts with host CUPS or Avahi. Restrict TCP 3000 (Trays), TCP 631 (CUPS) and UDP 5353 (mDNS) to the appropriate trusted networks. Do not expose CUPS to the internet.
+Use a Linux host with Docker Engine and Compose v2, a stable hostname or IP address. Use host networking for multicast. Avoid conflicts with host CUPS or Avahi. Restrict TCP 632 (Trays), TCP 631 (CUPS) and UDP 5353 (mDNS) to the appropriate trusted networks. Do not expose CUPS to the internet.
 
 ```sh
 git clone https://github.com/tinkervalley/Trays.git
@@ -14,26 +14,23 @@ cd Trays
 cp .env.example .env
 chmod 600 .env
 mkdir -p data config
-# Edit .env and set the public HTTPS origin and two different strong passwords.
-# Install the certificate chain and unencrypted private key readable by container UID 1000.
-sudo install -o 1000 -m 600 /path/to/fullchain.pem data/fullchain.pem
-sudo install -o 1000 -m 600 /path/to/privkey.pem data/privkey.pem
+# Set TRAYS_URL=http://your-host:632 and two different strong passwords in .env.
 docker compose up -d --build
 docker compose logs -f
 ```
 
-- Open the exact TRAYS_URL, for example **https://trays.example.org:3000**. Sign in as **admin** with TRAYS_PASSWORD (at least 12 characters). Change passwords in .env and recreate the container to rotate them. Use single quotes in Compose environment files for literal dollar signs.
-- For an existing TLS reverse proxy on the host, set DIRECT_TLS=false, LISTEN=127.0.0.1 and TRAYS_URL to the external HTTPS origin. Proxy to http://127.0.0.1:3000. Keep HTTPS for Microsoft consent and GPO generation.
-- Open CUPS administration at https://your-host:631/admin/ as **traysprint** with CUPSPASSWORD. CUPS uses its own certificate. Verify its identity separately. Add printers, give each a unique description and enable sharing. Use IPP Everywhere queues and test printing. Local CUPS permits unauthenticated printing on the LAN. Group targeting controls deployment only.
+- Open the exact TRAYS_URL, for example **http://trays.example.org:632**. Sign in as **admin** with TRAYS_PASSWORD (at least 12 characters). Change passwords in .env and recreate the container to rotate them. Use single quotes in Compose environment files for literal dollar signs.
+- Trays serves HTTP only. Use a trusted network. Admin credentials, the client token and deployment instructions travel unencrypted and could be read or modified in transit. For optional HTTPS, terminate TLS at your own reverse proxy, set LISTEN=127.0.0.1 for a same-host proxy, forward to http://127.0.0.1:632 and set TRAYS_URL to the external HTTPS origin. Regenerate your GPO script after any URL change.
+- Open CUPS administration at http://your-host:631/admin/ as **traysprint** with CUPSPASSWORD. CUPS may handle its own admin encryption automatically. Add printers, give each a unique description and enable sharing. Use IPP Everywhere queues and test printing. Local CUPS permits unauthenticated printing on the LAN. Group targeting controls deployment only.
 - In **Settings**, discovery defaults to http://127.0.0.1:631. The client-facing URI must use a reachable hostname, for example ipp://trays.example.org:631. For another CUPS server set both fields and allow CUPS-Get-Printers from Trays. External discovery uses HTTP(S) without credentials. The bundled Avahi advertises local shared queues only. Changing servers clears assignments and returns to Inventory.
 - **Sync now** discovers queues and their descriptions. Assigned CUPS queues become ipp://host:631/printers/QUEUE. New queues start disabled. A missing queue remains visible. Disable or restore missing assignments before resuming deployment.
-- Persist and protect both config/ and data/. The SQLite database contains inventory, assignments and a shared client token. The Microsoft secret is encrypted with a local key stored beside the database. Protect backups of both. Restart after certificate renewal. The existing files under UPSTREAM.md describe the original project, not Trays setup.
+- Persist and protect both config/ and data/. The SQLite database contains inventory, assignments and a shared client token. The Microsoft secret is encrypted with a local key stored beside the database. Protect backups of both. The existing files under UPSTREAM.md describe the original project, not Trays setup.
 
 ## Microsoft 365 (optional)
 
-1. Register a single-tenant Web app in Microsoft Entra. Copy the redirect URI shown in Settings, including the port and /consent.
+1. Register a single-tenant app in Microsoft Entra. For direct HTTP, no redirect URI is needed. With an HTTPS reverse proxy, add the Web redirect URI shown in Settings.
 2. Configure Microsoft Graph **application** permissions GroupMember.Read.All, User.Read.All, Device.Read.All. Use a dedicated app. Do not select hidden-membership groups. Groups are enumerated tenant-wide. Membership is read only for the groups selected in Trays.
-3. Enter tenant GUID, client ID and secret value in Settings. Connect with Microsoft and grant admin consent. Local console login remains separate. The service refreshes membership using client credentials. Track the secret expiry. Reconnecting resets selections and pauses deployment.
+3. For HTTP, grant admin consent in Entra under API permissions first. Enter tenant GUID, client ID and secret value in Settings and save. With an HTTPS proxy, you can grant consent through Connect with Microsoft. Local console login remains separate. The service refreshes membership using client credentials. Track the secret expiry. Reconnecting resets selections and pauses deployment.
 4. Select groups to sync. In Printers choose Everyone, Groups or Disabled. Multiple groups are a union. Devices match the Entra DeviceId from dsregcmd. For user groups, set a primary user UPN under Computers. The assignment matches that designated user, independent of who is currently logged in. All queues install machine-wide. Avoid primary-user assignments on shared PCs unless this is intended.
 5. Check the next deployment for the pilot PC before enabling changes. Graph changes can take time to propagate.
 
@@ -61,7 +58,7 @@ Node 24, Express and SQLite. Run npm ci and npm test. For UI development without
 ```sh
 read -rs -p "Temporary password (12+ characters) " TRAYS_PASSWORD
 export TRAYS_PASSWORD
-DB=/tmp/trays-dev.sqlite TRAYS_URL=http://127.0.0.1:3000 npm start
+DB=/tmp/trays-dev.sqlite PORT=1632 TRAYS_URL=http://127.0.0.1:1632 npm start
 ```
 
 CI builds the Compose project, adds a synthetic queue, checks Avahi, tests the console and installer, and runs a mocked Windows PowerShell deployment.
