@@ -5,7 +5,15 @@ set -eu
 conf=${1:-/etc/cups/cupsd.conf}
 tmp=$(mktemp)
 trap 'rm -f "$tmp"' EXIT
-awk '
+# Apply the default before CUPS parses any Location or Policy blocks.
+# Respect explicit administrator choices in a persisted configuration.
+if grep -Eiq '^[[:space:]]*DefaultEncryption[[:space:]]+' "$conf"; then
+    add_default=0
+else
+    add_default=1
+fi
+awk -v add_default="$add_default" '
+BEGIN { if (add_default) print "DefaultEncryption IfRequested" }
 function flush(   compact) {
     compact = block
     gsub(/[[:space:]]+/, " ", compact)
