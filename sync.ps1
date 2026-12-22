@@ -34,9 +34,10 @@ function Find-Queue($name) {
     Get-Printer | Where-Object { $_.Name -eq $name -and $_.Type -eq 'Local' } | Select-Object -First 1
 }
 function Test-Queue($printer,$q) {
+    $store = 'HKLM:\SOFTWARE\Trays'
     if (!$printer -or $printer.DriverName -ne 'Microsoft IPP Class Driver') { return $false }
     if ($printer.PortName -eq $q.url) { return $true }
-    $record = Get-ItemPropertyValue -Path $registry -Name Managed -ErrorAction SilentlyContinue
+    $record = Get-ItemPropertyValue -Path $store -Name Managed -ErrorAction SilentlyContinue
     if (!$record) { return $false }
     $match = @($record | ConvertFrom-Json | ForEach-Object { $_ } | Where-Object {
         $_.name -eq $q.name -and $_.url -ceq $q.url -and $_.port -eq $printer.PortName
@@ -60,6 +61,15 @@ foreach ($q in $plan.desired) {
         $report.verified += $q.url
     } catch { $report.errors += "$($q.name) - $($_.Exception.Message)" }
 }
+# A report from the server alone never authorizes removing user connections.
+if (!$machine -and $plan.remove.Count) {
+    if (!$plan.assigned.Count) { $report.errors += 'No replacement assigned.' }
+    foreach ($q in $plan.assigned) {
+        if (!(Test-Queue (Find-Queue $q.name) $q)) {
+            $report.errors += "Cleanup paused. Verify $($q.name) on this computer first."
+        }
+    }
+}
 if (!$report.errors.Count -and (!$machine -or $report.verified.Count -gt 0)) {
     foreach ($p in $plan.remove) {
         try {
@@ -69,6 +79,7 @@ if (!$report.errors.Count -and (!$machine -or $report.verified.Count -gt 0)) {
             })
             if ($current.Count -ne 1) { throw 'Inventory changed. Removal deferred.' }
             Remove-Printer -InputObject $current[0] -Confirm:$false
+            if (@(Read-Inventory | Where-Object { $_.name -eq $p.name }).Count) { throw 'Queue still present after removal.' }
             $report.actions += "Removed $($p.name)"
         } catch { $report.errors += "$($p.name) - $($_.Exception.Message)" }
     }
