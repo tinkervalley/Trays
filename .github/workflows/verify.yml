@@ -10,6 +10,7 @@ jobs:
           foreach ($name in 'bootstrap.ps1','sync.ps1') {
             [scriptblock]::Create((Get-Content $name -Raw)) | Out-Null
           }
+          ./verify-client.ps1
           if (!(Get-Command Add-Printer).Parameters.ContainsKey('IppURL')) { throw 'IPP unavailable' }
   docker:
     runs-on: ubuntu-latest
@@ -20,14 +21,23 @@ jobs:
           node-version: 24
       - run: npm ci && npm test
       - run: |
-          export TRAYS_URL=http://127.0.0.1:3000 TRAYS_PASSWORD=$(openssl rand -hex 20) CUPSPASSWORD=$(openssl rand -hex 20)
+          export TRAYS_URL=https://127.0.0.1:3000 TRAYS_PASSWORD=$(openssl rand -hex 20) CUPSPASSWORD=$(openssl rand -hex 20)
+          mkdir -p data
+          openssl req -x509 -newkey rsa:2048 -nodes -keyout data/privkey.pem -out data/fullchain.pem -subj /CN=localhost -addext 'subjectAltName=IP:127.0.0.1'
+          sudo chown 1000:1000 data/*.pem
+          export DIRECT_TLS=true
           docker compose up -d --build
           sleep 12
           docker compose exec -T trays lpstat -r
           docker compose exec -T trays avahi-daemon --check
           docker compose exec -T trays lpadmin -p Sample -D 'Sample Office' -E -v socket://192.0.2.1 -m raw -o printer-is-shared=true
-          curl -fsS -c /tmp/session -H 'Content-Type: application/json' -H 'X-Trays: 1' -d "{\"username\":\"admin\",\"password\":\"$TRAYS_PASSWORD\"}" http://127.0.0.1:3000/login
-          curl -fsS -b /tmp/session -H 'Content-Type: application/json' -H 'X-Trays: 1' -d '{"action":"sync"}' http://127.0.0.1:3000/change
-          curl -fsS -b /tmp/session http://127.0.0.1:3000/state | jq -e '.cupsOK and .queues[0].name=="Sample Office"'
+          sudo cp data/fullchain.pem /tmp/trays-cert.pem
+          export CURL_CA_BUNDLE=/tmp/trays-cert.pem
+          curl -fsS -c /tmp/session -H 'Content-Type: application/json' -H 'X-Trays: 1' -d "{\"username\":\"admin\",\"password\":\"$TRAYS_PASSWORD\"}" https://127.0.0.1:3000/login
+          curl -fsS -b /tmp/session https://127.0.0.1:3000/install -o /tmp/deploy.ps1
+          grep -q Register-ScheduledTask /tmp/deploy.ps1
+          ! grep -q CLIENT_DATA /tmp/deploy.ps1
+          curl -fsS -b /tmp/session -H 'Content-Type: application/json' -H 'X-Trays: 1' -d '{"action":"sync"}' https://127.0.0.1:3000/change
+          curl -fsS -b /tmp/session https://127.0.0.1:3000/state | jq -e '.cupsOK and .queues[0].name=="Sample Office"'
       - if: failure()
         run: docker logs $(docker ps -aq | head -1) 2>&1 | tail -90

@@ -8,6 +8,7 @@ services:
       TRAYS_PASSWORD: ${TRAYS_PASSWORD:?Admin password required}
       CUPSPASSWORD: ${CUPSPASSWORD:?CUPS password required}
       AVAHI_HOSTNAME: ${AVAHI_HOSTNAME:-trays}
+      DIRECT_TLS: ${DIRECT_TLS:-false}
       LISTEN: ${LISTEN:-127.0.0.1}
     volumes:
       - ./config:/config

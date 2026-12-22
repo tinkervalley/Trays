@@ -9,3 +9,4 @@ config/
 *.sqlite*
 *.pem
 Install-Trays.ps1
+*.key
