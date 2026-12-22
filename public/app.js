@@ -137,7 +137,8 @@ function login() {
     "</div>";
   icons();
 }
-const brand = '<div class="brand"><img src="/trays.svg" width="36" height="36" alt="">Trays</div>';
+const brand =
+  '<div class="brand"><img src="/trays.svg" width="36" height="36" alt="">Trays</div>';
 async function load() {
   s = await api("state");
   hosts = [...new Set(s.reports.map((c) => c.host))];
@@ -198,7 +199,10 @@ function computers(limit) {
     s.reports
       .slice(0, limit)
       .map((c, i) => [
-        btn("host:" + i, c.host),
+        btn("host:" + i, c.host) +
+          "<small>" +
+          e(c.platform || "Windows") +
+          "</small>",
         e(scope(c)),
         c.scope === "Computer"
           ? c.assigned.filter((q) => c.verified.includes(q.url)).length +
@@ -209,7 +213,7 @@ function computers(limit) {
         time(c.at),
         status(c),
       ]),
-    "No client reports yet. " + link("deployment", "Set up Windows clients"),
+    "No client reports yet. " + link("deployment", "Set up clients"),
   );
 }
 function activity(n) {
@@ -233,7 +237,7 @@ function dashboard() {
   const steps = [
     ["settings", "Connect to CUPS", s.cupsOK],
     ["printers", "Choose shared print queues", queues.length],
-    ["deployment", "Install the Windows client", hosts.length],
+    ["deployment", "Install a deployment client", hosts.length],
     ["settings", "Switch from inventory to deployment", s.mode !== "Inventory"],
   ];
   const computersOnly = s.reports.filter((c) => c.scope === "Computer"),
@@ -398,6 +402,29 @@ function deployment() {
   const mac = tab === "macOS";
   return (
     bar +
+    (mac
+      ? card(
+          "Automatic Mac deployment",
+          "<p>Install once on an Apple silicon or Intel Mac running macOS 13 or later. Trays checks for assigned printers at startup and every " +
+            s.interval +
+            " minutes.</p>" +
+            '<div class="actions"><a class="button primary" href="/mac/Trays.zip">' +
+            icon("download") +
+            'Download Mac setup (.zip)</a><a class="button" href="/mac/Trays.pkg">Package only</a><a class="button" href="/mac/Trays.json">Configuration only</a></div>' +
+            "<ol><li>Unzip the download. Keep <code>Trays.pkg</code> and <code>Trays.json</code> together. The configuration points to <code>" +
+            e(s.origin) +
+            "</code>.</li><li>From that folder in Terminal, install the unsigned package as an administrator.</li></ol><pre>sudo /usr/sbin/installer -pkg ./Trays.pkg -target /</pre>" +
+            "<p>Check " +
+            link("computers", "Computers") +
+            " for the first report. Everyone and primary user group assignments apply to the entire Mac.</p>" +
+            notice(
+              "Current policy: " +
+                s.mode +
+                ". Review cleanup rules before enrollment. Treat the ZIP and JSON as private. Only install from a trusted source.",
+            ) +
+            "<details><summary>Managed deployment</summary><p>Stage Trays.json as /Library/Managed Preferences/com.tinkervalley.trays.json before deploying Trays.pkg. Sign the package if required by your management system.</p></details>",
+        )
+      : "") +
     card(
       "Manual installation on " + tab,
       "<p>Choose the appropriate queue. Run the command in " +
@@ -639,13 +666,16 @@ function inspect(c) {
       table(
         ["Printer", "Driver / port", "Classification"],
         c.printers.map((p) => [
-          e(p.name),
+          e(p.name) +
+            (p.description ? "<small>" + e(p.description) + "</small>" : ""),
           e(p.driver) + "<small>" + e(p.port) + "</small>",
           c.allowed.some((x) => x.name === p.name)
             ? pill("Whitelisted")
             : c.extras.some((x) => x.name === p.name)
               ? pill("Extra", "warn")
-              : pill("Assigned name"),
+              : pill(
+                  c.platform === "macOS" ? "Assigned queue" : "Assigned name",
+                ),
         ]),
         "No printers reported.",
       ) +

@@ -118,3 +118,22 @@ test("Graph follows pagination and reads only selected memberships", async (t) =
 });
 test("truncated IPP is rejected", () =>
   assert.throws(() => parseIPP(Buffer.alloc(4))));
+test("Mac uses the queue URI and recognizes an existing IPPS queue and description whitelist", () => {
+  const { s, c } = fixture();
+  c.platform = "macOS";
+  c.printers = [
+    {
+      name: "Local_Name",
+      port: "ipps://cups/printers/queue",
+      driver: "AirPrint",
+    },
+    { ...printer, description: "Protected USB" },
+  ];
+  s.mode = "Enforce";
+  s.rules = [{ field: "name", value: "Protected*" }];
+  const result = plan(s, c);
+  assert.equal(result.desired.length, 1);
+  assert.equal(result.allowed.length, 1);
+  assert.equal(result.extras.length, 0);
+  assert.equal(result.remove.length, 0);
+});

@@ -6,3 +6,7 @@ data
 *.pem
 *.sqlite*
 Install-Trays.ps1
+
+Trays.json
+Trays.zip
+macos/trays-agent

@@ -10,6 +10,26 @@ function matches(p, w, host) {
     ? key(p) === w.value
     : new RegExp("^" + pattern + "$", "i").test(p[w.field]);
 }
+// macOS often creates a local queue name from the human-readable description.
+// Match an existing connection even if the Mac prefers IPPS or omits port 631.
+function cupsAddress(raw) {
+  try {
+    const u = new URL(raw);
+    if (
+      !["ipp:", "ipps:"].includes(u.protocol) ||
+      !/^\/printers\/[a-z0-9_.-]+$/i.test(u.pathname)
+    )
+      return null;
+    return (
+      u.hostname.toLowerCase() +
+      ":" +
+      (u.port || 631) +
+      u.pathname.toLowerCase()
+    );
+  } catch {
+    return null;
+  }
+}
 function plan(s, c) {
   const computer = c.scope === "Computer",
     assigned = [],
@@ -50,8 +70,18 @@ function plan(s, c) {
   const extras = [],
     allowed = [],
     remove = [];
+  const mac = c.platform === "macOS";
   for (const p of c.printers) {
     if (
+      mac &&
+      desired.some(
+        (q) =>
+          cupsAddress(p.port) && cupsAddress(p.port) === cupsAddress(q.url),
+      )
+    )
+      continue;
+    if (
+      !mac &&
       enabled.some(
         (q) =>
           q.name.toLowerCase() === p.name.toLowerCase() &&
@@ -59,7 +89,17 @@ function plan(s, c) {
       )
     )
       continue;
-    if (s.rules.some((w) => matches(p, w, c.host))) allowed.push(p);
+    if (
+      s.rules.some(
+        (w) =>
+          matches(p, w, c.host) ||
+          (mac &&
+            p.description &&
+            w.field === "name" &&
+            matches({ ...p, name: p.description }, w, c.host)),
+      )
+    )
+      allowed.push(p);
     else {
       extras.push(p);
       if (
@@ -69,6 +109,16 @@ function plan(s, c) {
         remove.push(p);
     }
   }
+  if (
+    mac &&
+    desired.some(
+      (q) =>
+        !/^\/printers\/[A-Za-z0-9_][A-Za-z0-9_.-]{0,126}$/.test(
+          new URL(q.url).pathname,
+        ),
+    )
+  )
+    blocks.push("Unsupported Mac queue identifier");
   if (!desired.length) blocks.push("No verified replacement assigned");
   if (!computer) {
     const machine = s.reports.find(

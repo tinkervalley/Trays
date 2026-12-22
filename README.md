@@ -1,6 +1,6 @@
 # Trays
 
-Run CUPS, Avahi, AirPrint discovery and an IPP deployment console in one Linux Docker container. The console manages assignments and inventory. Computers print directly to CUPS. Windows clients use the built-in Microsoft IPP Class Driver. No Windows vendor driver packages or SMB deployment share are needed.
+Run CUPS, Avahi, AirPrint discovery and an IPP deployment console in one Linux Docker container. The console manages assignments and inventory. Computers print directly to CUPS. Macs use IPP Everywhere and Windows clients use the built-in Microsoft IPP Class Driver. No Windows vendor driver packages or SMB deployment share are needed.
 
 **Pilot release.** Start in Inventory on a test OU and verify the actual printer models, directory assignments, GPO execution and AirPrint visibility before turning on cleanup. No Microsoft tenant or real fleet is bundled.
 
@@ -51,6 +51,24 @@ Look for `na_ledger_11x17in` under media-supported. If the server advertises it 
 [Microsoft admin consent](https://learn.microsoft.com/en-us/entra/identity-platform/v2-admin-consent) · [Transitive membership](https://learn.microsoft.com/en-us/graph/api/group-list-transitivemembers?view=graph-rest-1.0)
 
 ## Deployment
+
+### macOS
+
+1. Rebuild Trays with `docker compose up -d --build`. Start with Inventory to review existing printers before enabling cleanup.
+2. In **Deployment → macOS**, download **Mac setup** and unzip it. Keep **Trays.pkg** and **Trays.json** together. The package is universal for Apple silicon and Intel (target macOS 13+). The JSON contains the public server origin, a shared enrollment token and the deployment verification key. Keep the ZIP and JSON private. Use a trusted channel for both files. A modified configuration could redirect the agent to another server.
+3. From the extracted directory, run `sudo /usr/sbin/installer -pkg ./Trays.pkg -target /`. The supplied installer is unsigned and not notarized. Use your own signing identities for environments requiring signed software. No Go, Homebrew or Python installation is needed on client Macs.
+4. Open **Computers** to check the Mac’s LocalHostName, inventory and results. Use distinct hostnames. For user groups enter the primary user's Microsoft 365 UPN. Everyone and matching primary-user groups install system-wide. The Mac agent does not discover Entra device IDs or install per-login queues.
+5. Choose Deploy in Settings when ready. Assign newly discovered shared CUPS queues in Printers. The daemon starts at boot and checks in immediately, then follows the server interval (default 30 minutes). Failed check-ins retry after five minutes. A Mac must be awake and able to reach both services.
+
+The agent uses CUPS queue IDs as local identifiers and descriptions as display names. Equivalent existing IPP connections are reused, including IPPS when IPP is assigned. An IPP connection cannot satisfy an IPPS assignment. Name conflicts are reported and preserved. Removal requires current verified replacements, a matching queue fingerprint and a valid server plan. Manual and Enforce modes affect Mac queues too. Review USB and personal queues before enabling Enforce. The agent checks a server signature bound to each inventory request. HTTP still exposes inventory and credentials. Keep the database and its key together when moving the server.
+
+For managed deployment, stage the same JSON as a root-owned file at `/Library/Managed Preferences/com.tinkervalley.trays.json` before installing the reusable package. The adjacent file takes precedence. The installer validates and copies the configuration to a root-only directory. Reinstall the pair when upgrading the agent or changing the origin or signing key. Printer assignments and interval changes do not require a reinstall.
+
+Check `sudo launchctl print system/com.tinkervalley.trays` and `sudo tail /var/log/trays-agent.log`. To check in immediately use `sudo launchctl kickstart -k system/com.tinkervalley.trays`. To uninstall, boot out that service, remove `/Library/LaunchDaemons/com.tinkervalley.trays.plist`, the agent and JSON under `/Library/Application Support/Trays/` and any staged managed JSON, then run `sudo pkgutil --forget com.tinkervalley.trays`. Installed printers remain.
+
+To rebuild the reusable package on macOS with Xcode command line tools and Go, run `bash macos/build.sh`. Set APP_IDENTITY and INSTALLER_IDENTITY for Developer ID signing. Run `node tests/mac-smoke.cjs` after npm ci for a temporary server and simulated printers. Actual install testing runs only on an ephemeral GitHub-hosted Mac.
+
+### Windows
 
 The Deployment page generates a standalone **Install-Trays.ps1** including the server origin and client. Add it to the PowerShell startup scripts of a computer GPO. It creates Trays - Computer (SYSTEM at boot) and Trays - User (interactive Users group at logon). Scheduled timers wake every five minutes and check the configured interval, default 30 minutes. Refresh happens on the first eligible timer tick. Offline runs retry. Sign the installer and client as required by your domain execution policy. Replace the GPO file after client updates or origin changes.
 

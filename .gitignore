@@ -10,3 +10,7 @@ config/
 *.pem
 Install-Trays.ps1
 *.key
+
+Trays.json
+Trays.zip
+macos/trays-agent

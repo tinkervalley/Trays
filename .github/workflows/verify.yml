@@ -1,6 +1,20 @@
 name: Verify
 on: [push, workflow_dispatch]
 jobs:
+  macos:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - uses: actions/setup-go@v6
+        with:
+          go-version: "stable"
+          cache: false
+      - run: npm ci
+      - run: TRAYS_INSTALL_TEST=1 node tests/mac-smoke.cjs
+      - run: bash macos/build.sh
   powershell:
     runs-on: windows-latest
     steps:
@@ -56,6 +70,9 @@ jobs:
           docker compose exec -T trays lpadmin -p Sample -D 'Sample Office' -E -v socket://192.0.2.1 -m raw -o printer-is-shared=true
           curl -fsS -c /tmp/session -H 'Content-Type: application/json' -H 'X-Trays: 1' -d "{\"username\":\"admin\",\"password\":\"$TRAYS_PASSWORD\"}" http://127.0.0.1:632/login
           curl -fsS -b /tmp/session http://127.0.0.1:632/install -o /tmp/deploy.ps1
+          curl -fsS -b /tmp/session http://127.0.0.1:632/mac/Trays.zip -o /tmp/Trays.zip
+          unzip -p /tmp/Trays.zip Trays.pkg | cmp - macos/Trays.pkg
+          unzip -p /tmp/Trays.zip Trays.json | jq -e '.server == "http://127.0.0.1:632" and (.publicKey | length == 44)'
           grep -q Register-ScheduledTask /tmp/deploy.ps1
           node -e "const text=require('fs').readFileSync('/tmp/deploy.ps1','utf8'); const data=text.match(/FromBase64String\('([A-Za-z0-9+/=]+)'\)/)[1]; require('assert')(Buffer.from(data,'base64').toString().includes('http://127.0.0.1:632/agent'))"
           curl -fsS -b /tmp/session -H 'Content-Type: application/json' -H 'X-Trays: 1' -d '{"action":"sync"}' http://127.0.0.1:632/change

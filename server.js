@@ -44,6 +44,26 @@ function unseal(value) {
 }
 const db = new DatabaseSync(env.DB || "/data/trays.sqlite");
 db.exec("create table if not exists config(id integer primary key,data text)");
+// Keep the deployment signing key separate from state returned to administrators.
+db.exec(
+  "CREATE TABLE IF NOT EXISTS mac_signer (id INTEGER PRIMARY KEY, private_key TEXT)",
+);
+if (!db.prepare("SELECT 1 FROM mac_signer WHERE id=1").get()) {
+  const { privateKey } = crypto.generateKeyPairSync("ed25519");
+  db.prepare("INSERT INTO mac_signer VALUES(1,?)").run(
+    seal(privateKey.export({ type: "pkcs8", format: "pem" })),
+  );
+}
+const signingKey = crypto.createPrivateKey(
+  unseal(
+    db.prepare("SELECT private_key FROM mac_signer WHERE id=1").get()
+      .private_key,
+  ),
+);
+const macKey = Buffer.from(
+  crypto.createPublicKey(signingKey).export({ format: "jwk" }).x,
+  "base64url",
+).toString("base64");
 const s = JSON.parse(
   db.prepare("select data from config where id=1").get()?.data || "null",
 ) || {
@@ -114,7 +134,14 @@ app.use((req, res, next) => {
   )?.[1];
   next();
 });
-app.use(express.json({ limit: "2mb" }));
+app.use(
+  express.json({
+    limit: "2mb",
+    verify(req, _res, buf) {
+      if (req.path === "/agent") req.inventoryDigest = hash(buf);
+    },
+  }),
+);
 app.use(express.static("public"));
 app.get("/icons.js", (_, res) =>
   res.sendFile(__dirname + "/node_modules/lucide/dist/umd/lucide.min.js"),
@@ -158,13 +185,29 @@ app.post("/agent", (req, res) => {
       ? a.filter((x) => typeof x === "string").slice(0, 500)
       : [];
   need(phase === "after" || phase === "before");
+  const mac = req.body.platform === "macOS";
+  if (mac)
+    need(
+      scope === "Computer" &&
+        typeof req.body.nonce === "string" &&
+        /^[0-9a-f]{64}$/.test(req.body.nonce),
+    );
   const old = s.reports.find((x) => x.host === host && x.scope === scope);
+  const platform = mac ? "macOS" : "Windows";
+  need(
+    !old || (old.platform || "Windows") === platform,
+    "Computer name already used on another platform",
+  );
   const c = {
+    platform,
     host,
     scope,
     device: String(device || "").toLowerCase(),
     user: String(req.body.user || ""),
-    printers: printers.map(({ name, driver, port }) => ({
+    printers: printers.map(({ name, driver, port, description }) => ({
+      ...(mac && typeof description === "string"
+        ? { description: description.slice(0, 512) }
+        : {}),
       name,
       driver,
       port,
@@ -191,6 +234,25 @@ app.post("/agent", (req, res) => {
             "Inventory updated")
       : null,
   );
+  if (mac) {
+    const payload = Buffer.from(
+      JSON.stringify({
+        ...(phase === "after"
+          ? { ok: true, interval: s.interval, revision: s.revision }
+          : result),
+        nonce: req.body.nonce,
+      }),
+    );
+    const sig = crypto.sign(
+      null,
+      Buffer.concat([req.inventoryDigest, payload]),
+      signingKey,
+    );
+    return res
+      .set("X-Trays-Signature", sig.toString("base64"))
+      .type("json")
+      .send(payload);
+  }
   res.json(phase === "after" ? { ok: true } : result);
 });
 app.use((req, res, next) => {
@@ -250,6 +312,28 @@ app.get("/state", (_, res) => {
     })),
     reports: reports.map((c) => ({ ...c, ...plan(s, c) })),
   });
+});
+const macPkg = __dirname + "/macos/Trays.pkg";
+function macConfig() {
+  return Buffer.from(
+    JSON.stringify(
+      { server: origin, token: s.agent, publicKey: macKey },
+      null,
+      2,
+    ) + "\n",
+  );
+}
+app.get("/mac/Trays.json", (_, res) =>
+  res.attachment("Trays.json").send(macConfig()),
+);
+app.get("/mac/Trays.pkg", (_, res) => res.download(macPkg));
+app.get("/mac/Trays.zip", (_, res) => {
+  const zip = new (require("yazl").ZipFile)();
+  zip.addFile(macPkg, "Trays.pkg", { compress: false });
+  zip.addBuffer(macConfig(), "Trays.json", { mode: 0o100600 });
+  zip.on("error", () => res.destroy());
+  zip.outputStream.pipe(res.attachment("Trays.zip"));
+  zip.end();
 });
 app.get("/install", (req, res) => {
   const client = fs

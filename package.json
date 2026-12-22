@@ -21,7 +21,8 @@
   "homepage": "https://github.com/tinkervalley/Trays#readme",
   "dependencies": {
     "express": "^5.3.0",
-    "lucide": "^1.95.0"
+    "lucide": "^1.95.0",
+    "yazl": "^3.3.1"
   },
   "devDependencies": {
     "playwright": "^1.66.1",
