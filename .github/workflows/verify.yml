@@ -53,5 +53,19 @@ jobs:
           node -e "const text=require('fs').readFileSync('/tmp/deploy.ps1','utf8'); const data=text.match(/FromBase64String\('([A-Za-z0-9+/=]+)'\)/)[1]; require('assert')(Buffer.from(data,'base64').toString().includes('http://127.0.0.1:632/agent'))"
           curl -fsS -b /tmp/session -H 'Content-Type: application/json' -H 'X-Trays: 1' -d '{"action":"sync"}' http://127.0.0.1:632/change
           curl -fsS -b /tmp/session http://127.0.0.1:632/state | jq -e '.cupsOK and .queues[0].name=="Sample Office"'
+          # Force a daemon exit and confirm that the supervisor recovers.
+          docker compose exec -T trays avahi-daemon --kill
+          curl -fsS http://127.0.0.1:631/ -o /dev/null
+          sleep 8
+          docker compose exec -T trays avahi-daemon --check
+          # Reproduce a startup with no Avahi PID and a working D-Bus.
+          docker compose exec -T trays sh -c 'mv /usr/sbin/avahi-daemon /usr/sbin/avahi-daemon.real'
+          docker compose restart trays
+          sleep 4
+          curl -fsS http://127.0.0.1:631/ -o /dev/null
+          docker compose logs trays | grep -F "AirPrint discovery unavailable"
+          docker compose exec -T trays sh -c 'mv /usr/sbin/avahi-daemon.real /usr/sbin/avahi-daemon'
+          sleep 12
+          docker compose exec -T trays avahi-daemon --check
       - if: failure()
         run: docker logs $(docker ps -aq | head -1) 2>&1 | tail -90

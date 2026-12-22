@@ -1,6 +1,5 @@
 #!/bin/sh
 set -e
-set -x
 
 # Apply TZ if provided. Falls through to the image default (UTC) on missing
 # tzdata or invalid zone names so a typo can't keep the container from booting.
@@ -14,10 +13,6 @@ if [ -n "$TZ" ]; then
     fi
 fi
 
-# Tracing is off for the credential block: `set -x` would print CUPSPASSWORD
-# in clear text in the container log. Restored right after.
-set +x
-
 CUPSADMIN=traysprint
 : "${CUPSPASSWORD:?}"
 if ! id "$CUPSADMIN" >/dev/null 2>&1; then
@@ -26,7 +21,6 @@ fi
 printf '%s:%s\n' "$CUPSADMIN" "$CUPSPASSWORD" | chpasswd
 
 unset CUPSPASSWORD
-set -x
 
 # Ensure AirPrint clients can submit print jobs without a password prompt.
 #
@@ -169,7 +163,6 @@ if [ "$USE_HOST_AVAHI" = "true" ]; then
     # Backgrounded so CUPS and local printing come up regardless, and traced
     # output is turned off so the retry loop doesn't fill the container log.
     (
-        set +x
         saw_bus_failure=
         warned=
         while true; do
@@ -284,53 +277,20 @@ provision_tls
 
 cp /etc/cups/cupsd.conf /config/cupsd.conf
 
-# Function to handle cleanup on exit
-cleanup() {
-    echo "Cleaning up..."
-    # Kill any running avahi-daemon processes
-    if [ -f /var/run/avahi-daemon/pid ]; then
-        PID=$(cat /var/run/avahi-daemon/pid)
-        if kill -0 $PID 2>/dev/null; then
-            kill $PID
-            rm -f /var/run/avahi-daemon/pid
-        fi
-    fi
-    
-    # Kill any running printer-update.sh processes
-    pkill -f printer-update.sh || true
-    
-    exit 0
-}
-
-# Set up trap for cleanup
-trap cleanup TERM INT
-
-# Ensure any stale PID files are removed before starting
-if [ -f /var/run/avahi-daemon/pid ]; then
-    rm -f /var/run/avahi-daemon/pid
-fi
-if [ -f /var/run/avahi-daemon.pid ]; then
-    rm -f /var/run/avahi-daemon.pid
-fi
-
 if [ "$USE_HOST_AVAHI" = "true" ]; then
     echo "Using the host's avahi-daemon via $HOST_DBUS_SOCKET"
 else
-    # Start avahi-daemon service in the background
-    /root/avahi-service.sh &
-    AVAHI_SERVICE_PID=$!
-
-    # Wait a moment to ensure avahi-daemon has started and created its PID file
-    echo "Waiting for D-Bus and Avahi to be ready..."
-    for i in $(seq 1 30); do
-        if [ -S /run/dbus/system_bus_socket ] && [ -f /var/run/avahi-daemon/pid ]; then
-            echo "D-Bus and Avahi ready after ${i}s"
-            break
-        fi
-        sleep 1
-    done
+    # The bus must exist when cupsd creates its DNS-SD client. Avahi can
+    # register later. Handle stale runtime files after a container restart.
+    mkdir -p /run/dbus
+    rm -f /run/dbus/pid /run/dbus/dbus.pid /run/dbus/system_bus_socket
+    if dbus-daemon --system; then
+        /root/avahi-service.sh &
+    else
+        echo "D-Bus failed to start. AirPrint discovery disabled until restart. Continuing with direct IPP." >&2
+    fi
 fi
 
-# Start CUPS and printer update
+echo "Starting CUPS on port 631."
 /root/printer-update.sh &
 exec /usr/sbin/cupsd -f
