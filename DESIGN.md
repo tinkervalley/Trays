@@ -1,0 +1,1 @@
+Operate mode. Use the print shop's job register as a visual reference. Navy ink, paper-white tables, pale blue stock, cobalt active controls, tabular figures, a folded paper mark and hairline rules. Keep priority on queue names, status and next actions. Use a compact rail and roomy workspace on desktop, horizontal navigation and scrollable tables on mobile.
