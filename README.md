@@ -19,7 +19,7 @@ docker compose up -d --build
 docker compose logs -f
 ```
 
-- Open the exact TRAYS_URL, for example **http://trays.example.org:632**. Sign in as **admin** with TRAYS_PASSWORD (at least 12 characters). Change passwords in .env and recreate the container to rotate them. Use single quotes in Compose environment files for literal dollar signs.
+- Open the exact TRAYS_URL, for example **http://trays.example.org:632**. Sign in as **admin** with TRAYS_PASSWORD. Change passwords in .env and recreate the container to rotate them. Use single quotes in Compose environment files for literal dollar signs.
 - Trays serves HTTP only. Use a trusted network. Admin credentials, the client token and deployment instructions travel unencrypted and could be read or modified in transit. For optional HTTPS, terminate TLS at your own reverse proxy, set LISTEN=127.0.0.1 for a same-host proxy, forward to http://127.0.0.1:632 and set TRAYS_URL to the external HTTPS origin. Regenerate your GPO script after any URL change.
 - Open CUPS administration at http://your-host:631/admin/ as **admin** with CUPSPASSWORD. CUPS permits authenticated configuration over HTTP by default. HTTP exposes the CUPS password to anyone who can observe the connection. Use a trusted network or HTTPS. If you explicitly set DefaultEncryption in config/cupsd.conf, Trays preserves your choice. Add printers, give each a unique description and enable sharing. Use IPP Everywhere queues and test printing. CUPS accepts all source addresses. Anyone who can reach port 631 can browse the web interface and submit print jobs. Keep the port off the public internet. Configuration files and privileged changes require the CUPS account. Upgrades back up matching stock rules to config/cupsd.conf.before-open-access and preserve customized access blocks. Group targeting controls deployment only.
 - In **Settings**, discovery defaults to http://127.0.0.1:631. The client-facing URI must use a reachable hostname, for example ipp://trays.example.org:631. For another CUPS server set both fields and allow CUPS-Get-Printers from Trays. External discovery uses HTTP(S) without credentials. The bundled Avahi advertises local shared queues only. Changing servers clears assignments and returns to Inventory.
@@ -56,7 +56,7 @@ The computer task handles local queues. The user task handles Get-Printer Connec
 Node 24, Express and SQLite. Run npm ci and npm test. For UI development without TLS use a disposable database and loopback only.
 
 ```sh
-read -rs -p "Temporary password (12+ characters) " TRAYS_PASSWORD
+read -rs -p "Temporary password " TRAYS_PASSWORD
 export TRAYS_PASSWORD
 DB=/tmp/trays-dev.sqlite PORT=1632 TRAYS_URL=http://127.0.0.1:1632 npm start
 ```

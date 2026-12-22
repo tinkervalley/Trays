@@ -21,7 +21,7 @@ jobs:
           node-version: 24
       - run: npm ci && npm test
       - run: |
-          export TRAYS_URL=http://127.0.0.1:632 TRAYS_PASSWORD=$(openssl rand -hex 20) CUPSPASSWORD=$(openssl rand -hex 20)
+          export TRAYS_URL=http://127.0.0.1:632 TRAYS_PASSWORD=$(openssl rand -hex 5) CUPSPASSWORD=$(openssl rand -hex 20)
           docker compose up -d --build
           sleep 12
           docker compose exec -T trays lpstat -r

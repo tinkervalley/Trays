@@ -15,10 +15,7 @@ const check = (x, y) =>
 function need(b, msg = "Invalid input") {
   if (!b) throw Error(msg);
 }
-need(
-  env.TRAYS_PASSWORD?.length >= 12,
-  "Use at least 12 characters for TRAYS_PASSWORD",
-);
+need(env.TRAYS_PASSWORD, "TRAYS_PASSWORD is required");
 const password = hash(env.TRAYS_PASSWORD);
 delete env.TRAYS_PASSWORD;
 process.umask(0o077);
