@@ -27,6 +27,19 @@ docker compose logs -f
 - **Sync now** discovers queues and their descriptions. Assigned CUPS queues become ipp://host:631/printers/QUEUE. New queues start disabled. A missing queue remains visible. Disable or restore missing assignments before resuming deployment.
 - Persist and protect both config/ and data/. The SQLite database contains inventory, assignments and a shared client token. The Microsoft secret is encrypted with a local key stored beside the database. Protect backups of both. The existing files under UPSTREAM.md describe the original project, not Trays setup.
 
+## Tabloid on the HP Color LaserJet CP5225dn
+
+The hpcups PCL3 model can limit this printer to Legal. The included HP PostScript definition supports Tabloid (11 × 17), A3 and duplex. Clients still use IPP. Updating the container adds the driver without changing any existing queues.
+
+In CUPS choose **Printers → your queue → Administration → Modify Printer**. Keep its connection, queue name, description and sharing settings. Choose **HP Color LaserJet CP5220 Series with Duplexer Postscript (recommended)**. Review tray options and keep Letter as the default if desired. Alternatively, on the Docker host, substitute the actual queue name for QUEUE in the following commands. Record custom defaults first because switching models can reset them.
+
+```sh
+docker compose exec trays lpadmin -p QUEUE -m postscript-hp:0/ppd/hplip/HP/hp-color_laserjet_cp5225dn-ps.ppd -o PageSize=Letter
+docker compose exec trays ipptool -tv ipp://localhost:631/printers/QUEUE /usr/share/cups/ipptool/get-printer-attributes.test | grep -E 'media-(supported|ready|default) '
+```
+
+Look for `na_ledger_11x17in` under media-supported. If the server advertises it but macOS still lists only the old sizes, re-add that IPP queue on the Mac to refresh capabilities. Select the correct printer before checking Paper Size. Avoid forcing a server-wide paper size for printers that cannot feed it.
+
 ## Microsoft 365 (optional)
 
 1. Register a single-tenant app in Microsoft Entra. For direct HTTP, no redirect URI is needed. With an HTTPS reverse proxy, add the Web redirect URI shown in Settings.

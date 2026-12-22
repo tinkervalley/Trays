@@ -1,7 +1,7 @@
 FROM node:24-bookworm-slim
 RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
- cups cups-client cups-filters ghostscript printer-driver-brlaser printer-driver-gutenprint \
- printer-driver-splix printer-driver-hpcups avahi-daemon avahi-utils dbus inotify-tools \
+ cups cups-client cups-ipp-utils cups-filters ghostscript printer-driver-brlaser printer-driver-gutenprint \
+ printer-driver-splix printer-driver-hpcups printer-driver-postscript-hp avahi-daemon avahi-utils dbus inotify-tools \
  iproute2 procps gawk tini ca-certificates && rm -rf /var/lib/apt/lists/*
 COPY root /
 RUN chmod +x /root/*.sh && sed -i -e 's/^Listen localhost:631/Port 631/' \

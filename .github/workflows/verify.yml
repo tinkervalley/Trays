@@ -60,6 +60,13 @@ jobs:
           node -e "const text=require('fs').readFileSync('/tmp/deploy.ps1','utf8'); const data=text.match(/FromBase64String\('([A-Za-z0-9+/=]+)'\)/)[1]; require('assert')(Buffer.from(data,'base64').toString().includes('http://127.0.0.1:632/agent'))"
           curl -fsS -b /tmp/session -H 'Content-Type: application/json' -H 'X-Trays: 1' -d '{"action":"sync"}' http://127.0.0.1:632/change
           curl -fsS -b /tmp/session http://127.0.0.1:632/state | jq -e '.cupsOK and .queues[0].name=="Sample Office"'
+          # Verify the CP5225dn driver over IPP without sending any jobs.
+          docker compose exec -T trays lpadmin -p WideFormat -E -v socket://192.0.2.25 -m postscript-hp:0/ppd/hplip/HP/hp-color_laserjet_cp5225dn-ps.ppd -o PageSize=Letter -o printer-is-shared=true
+          docker compose exec -T trays ipptool -tv ipp://localhost:631/printers/WideFormat /usr/share/cups/ipptool/get-printer-attributes.test > /tmp/media.txt
+          grep -E 'media-supported .*na_ledger_11x17in' /tmp/media.txt
+          grep -E 'media-ready .*na_ledger_11x17in' /tmp/media.txt
+          grep -E 'media-default .*na_letter_8.5x11in' /tmp/media.txt
+          grep -E 'sides-supported .*two-sided' /tmp/media.txt
           # Force a daemon exit and confirm that the supervisor recovers.
           docker compose exec -T trays avahi-daemon --kill
           curl -fsS http://127.0.0.1:631/ -o /dev/null
