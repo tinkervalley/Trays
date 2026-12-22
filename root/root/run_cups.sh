@@ -85,6 +85,8 @@ else
     cp /etc/cups/cupsd.conf /config/cupsd.conf
 fi
 
+/root/cups-access.sh
+
 # Apply the AirPrint anonymous-printing fix to the now-active config and keep
 # the persisted copy in sync so it survives restarts.
 ensure_anonymous_printing

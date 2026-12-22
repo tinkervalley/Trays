@@ -26,6 +26,25 @@ jobs:
           sleep 12
           docker compose exec -T trays lpstat -r
           docker compose exec -T trays avahi-daemon --check
+          docker compose exec -T trays cupsd -t
+          # A client with a private source address outside the server interface subnet.
+          sudo ip netns add remote
+          sudo ip link add cups-host type veth peer name cups-client
+          sudo ip link set cups-client netns remote
+          sudo ip addr add 192.0.2.1/30 dev cups-host
+          sudo ip link set cups-host up
+          sudo ip -n remote addr add 192.0.2.2/30 dev cups-client
+          sudo ip -n remote addr add 10.85.67.9/32 dev cups-client
+          sudo ip -n remote link set cups-client up
+          sudo ip route add 10.85.67.9/32 via 192.0.2.2
+          remote() { sudo ip netns exec remote curl -sS --max-time 8 --interface 10.85.67.9 "$@"; }
+          remote -f http://192.0.2.1:631/ -o /dev/null
+          for path in admin/ admin/conf/cupsd.conf; do
+            status=$(remote -k -o /dev/null -w '%{http_code}' "https://192.0.2.1:631/$path")
+            echo "CUPS $path challenge $status"
+            test "$status" = 401
+            remote -kf -u "traysprint:$CUPSPASSWORD" "https://192.0.2.1:631/$path" -o /dev/null
+          done
           docker compose exec -T trays lpadmin -p Sample -D 'Sample Office' -E -v socket://192.0.2.1 -m raw -o printer-is-shared=true
           curl -fsS -c /tmp/session -H 'Content-Type: application/json' -H 'X-Trays: 1' -d "{\"username\":\"admin\",\"password\":\"$TRAYS_PASSWORD\"}" http://127.0.0.1:632/login
           curl -fsS -b /tmp/session http://127.0.0.1:632/install -o /tmp/deploy.ps1
