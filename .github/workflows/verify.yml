@@ -27,19 +27,20 @@ jobs:
           docker compose exec -T trays lpstat -r
           docker compose exec -T trays avahi-daemon --check
           docker compose exec -T trays cupsd -t
-          # A client with a private source address outside the server interface subnet.
+          # A client with a non-RFC1918 source address outside the server interface subnet.
           sudo ip netns add remote
           sudo ip link add cups-host type veth peer name cups-client
           sudo ip link set cups-client netns remote
           sudo ip addr add 192.0.2.1/30 dev cups-host
           sudo ip link set cups-host up
           sudo ip -n remote addr add 192.0.2.2/30 dev cups-client
-          sudo ip -n remote addr add 10.85.67.9/32 dev cups-client
+          sudo ip -n remote addr add 198.51.100.9/32 dev cups-client
           sudo ip -n remote link set cups-client up
-          sudo ip route add 10.85.67.9/32 via 192.0.2.2
-          remote() { sudo ip netns exec remote curl -sS --max-time 8 --interface 10.85.67.9 "$@"; }
+          sudo ip route add 198.51.100.9/32 via 192.0.2.2
+          remote() { sudo ip netns exec remote curl -sS --max-time 8 --interface 198.51.100.9 "$@"; }
           remote -f http://192.0.2.1:631/ -o /dev/null
-          for path in admin/ admin/conf/cupsd.conf; do
+          remote -f http://192.0.2.1:631/admin/ -o /dev/null
+          for path in admin/conf/cupsd.conf; do
             status=$(remote -k -o /dev/null -w '%{http_code}' "https://192.0.2.1:631/$path")
             echo "CUPS $path challenge $status"
             test "$status" = 401

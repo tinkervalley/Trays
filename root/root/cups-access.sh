@@ -1,5 +1,6 @@
 #!/bin/sh
-# Update only the location blocks shipped by Trays. Preserve custom ACLs.
+# Open stock Trays CUPS locations to all source addresses, including on upgrade.
+# Leave customized blocks and the CUPS operation policies intact.
 set -eu
 conf=${1:-/etc/cups/cupsd.conf}
 tmp=$(mktemp)
@@ -8,11 +9,13 @@ awk '
 function flush(   compact) {
     compact = block
     gsub(/[[:space:]]+/, " ", compact)
-    if (compact == "<Location /> Allow @LOCAL Order allow,deny </Location> " ||
-        compact == "<Location /admin> Allow @LOCAL AuthType Default Require user @SYSTEM Order allow,deny </Location> " ||
-        compact == "<Location /admin/conf> AuthType Default Require user @SYSTEM Order allow,deny </Location> ") {
-        sub(/<\/Location>/, "  # Trays routed LAN access\n  Allow 10.0.0.0/8\n  Allow 172.16.0.0/12\n  Allow 192.168.0.0/16\n  Allow fc00::/7\n</Location>", block)
-    }
+    sub(/# Trays routed LAN access Allow 10.0.0.0\/8 Allow 172.16.0.0\/12 Allow 192.168.0.0\/16 Allow \[?fc00::\]?\/7 /, "", compact)
+    if (compact == "<Location /> Allow @LOCAL Order allow,deny </Location> ")
+        block = "<Location />\n  Order allow,deny\n  Allow All\n</Location>\n"
+    if (compact == "<Location /admin> Allow @LOCAL AuthType Default Require user @SYSTEM Order allow,deny </Location> ")
+        block = "<Location /admin>\n  Order allow,deny\n  Allow All\n</Location>\n"
+    if (compact == "<Location /admin/conf> AuthType Default Require user @SYSTEM Order allow,deny </Location> ")
+        block = "<Location /admin/conf>\n  AuthType Default\n  Require user @SYSTEM\n  Order allow,deny\n  Allow All\n</Location>\n"
     printf "%s", block
     block = ""
 }
@@ -27,7 +30,7 @@ END { if (block) printf "%s", block }
 ' "$conf" > "$tmp"
 if ! cmp -s "$conf" "$tmp"; then
     if [ "$conf" = /etc/cups/cupsd.conf ]; then
-        cp -n "$conf" /config/cupsd.conf.before-routed-lan
+        cp -n "$conf" /config/cupsd.conf.before-open-access
     fi
     cat "$tmp" > "$conf"
 fi
