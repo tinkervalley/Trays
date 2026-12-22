@@ -13,7 +13,7 @@ if [ -n "$TZ" ]; then
     fi
 fi
 
-CUPSADMIN=traysprint
+CUPSADMIN=admin
 : "${CUPSPASSWORD:?}"
 if ! id "$CUPSADMIN" >/dev/null 2>&1; then
     useradd -g lpadmin -M "$CUPSADMIN"

@@ -45,14 +45,14 @@ jobs:
           status=$(remote -o /dev/null -w '%{http_code}' "$config_url")
           echo "CUPS HTTP config challenge $status"
           test "$status" = 401
-          remote -f -u "traysprint:$CUPSPASSWORD" "$config_url" > /tmp/test-cupsd.conf
+          remote -f -u "admin:$CUPSPASSWORD" "$config_url" > /tmp/test-cupsd.conf
           grep -qx 'DefaultEncryption IfRequested' /tmp/test-cupsd.conf
           echo '# Trays HTTP configuration check' >> /tmp/test-cupsd.conf
-          status=$(remote -u "traysprint:$CUPSPASSWORD" -H 'Content-Type: application/octet-stream' -T /tmp/test-cupsd.conf -o /dev/null -w '%{http_code}' "$config_url")
+          status=$(remote -u "admin:$CUPSPASSWORD" -H 'Content-Type: application/octet-stream' -T /tmp/test-cupsd.conf -o /dev/null -w '%{http_code}' "$config_url")
           echo "CUPS HTTP configuration save $status"
           [[ "$status" == 2?? ]]
           sleep 3
-          remote -f -u "traysprint:$CUPSPASSWORD" "$config_url" | grep -F 'Trays HTTP configuration check'
+          remote -f -u "admin:$CUPSPASSWORD" "$config_url" | grep -F 'Trays HTTP configuration check'
           docker compose exec -T trays lpadmin -p Sample -D 'Sample Office' -E -v socket://192.0.2.1 -m raw -o printer-is-shared=true
           curl -fsS -c /tmp/session -H 'Content-Type: application/json' -H 'X-Trays: 1' -d "{\"username\":\"admin\",\"password\":\"$TRAYS_PASSWORD\"}" http://127.0.0.1:632/login
           curl -fsS -b /tmp/session http://127.0.0.1:632/install -o /tmp/deploy.ps1
