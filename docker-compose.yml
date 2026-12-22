@@ -1,15 +1,14 @@
-version: '3.5'
-
 services:
-  cups:
-    container_name: cups
-    image: chuckcharlie/cups-avahi-airprint
-    #build: .
-    restart: always
-    network_mode: "host"
+  trays:
+    build: .
+    restart: unless-stopped
+    network_mode: host
     environment:
-      CUPSADMIN: cups
-      CUPSPASSWORD: cups
-      # TZ: Europe/Vienna  # optional, defaults to UTC
+      TRAYS_URL: ${TRAYS_URL:?Public URL required}
+      TRAYS_PASSWORD: ${TRAYS_PASSWORD:?Admin password required}
+      CUPSPASSWORD: ${CUPSPASSWORD:?CUPS password required}
+      AVAHI_HOSTNAME: ${AVAHI_HOSTNAME:-trays}
+      LISTEN: ${LISTEN:-127.0.0.1}
     volumes:
-      - "./config:/config"
+      - ./config:/config
+      - ./data:/data

@@ -1,0 +1,1 @@
+Trays helps a local IT administrator assign CUPS printers to Windows computers, monitor extra printers and review cleanup before rollout. One Docker service supports AirPrint and generated deployment instructions. The operator needs a modern, legible sidebar workspace with a dashboard, searchable tables, status words and clear safeguards for changes.

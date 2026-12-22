@@ -18,23 +18,14 @@ fi
 # in clear text in the container log. Restored right after.
 set +x
 
-# Is CUPSADMIN set? If not, set to default
-if [ -z "$CUPSADMIN" ]; then
-    CUPSADMIN="cupsadmin"
-fi
-
-# Is CUPSPASSWORD set? If not, set to $CUPSADMIN
-if [ -z "$CUPSPASSWORD" ]; then
-    CUPSPASSWORD=$CUPSADMIN
-fi
-
-# Quoted, and printf rather than echo, so the password reaches chpasswd exactly
-# as set: unquoted, repeated or trailing spaces were collapsed or dropped.
-if [ "$(grep -ci "$CUPSADMIN" /etc/shadow)" -eq 0 ]; then
-    adduser -S -G lpadmin --no-create-home "$CUPSADMIN"
+CUPSADMIN=traysprint
+: "${CUPSPASSWORD:?}"
+if ! id "$CUPSADMIN" >/dev/null 2>&1; then
+    useradd -g lpadmin -M "$CUPSADMIN"
 fi
 printf '%s:%s\n' "$CUPSADMIN" "$CUPSPASSWORD" | chpasswd
 
+unset CUPSPASSWORD
 set -x
 
 # Ensure AirPrint clients can submit print jobs without a password prompt.

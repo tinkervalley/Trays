@@ -1,2 +1,11 @@
 .cursor/
 .kiro/
+
+node_modules/
+.env*
+!.env.example
+data/
+config/
+*.sqlite*
+*.pem
+Install-Trays.ps1

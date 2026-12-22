@@ -1,0 +1,33 @@
+name: Verify
+on: [push, workflow_dispatch]
+jobs:
+  powershell:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - shell: powershell
+        run: |
+          foreach ($name in 'bootstrap.ps1','sync.ps1') {
+            [scriptblock]::Create((Get-Content $name -Raw)) | Out-Null
+          }
+          if (!(Get-Command Add-Printer).Parameters.ContainsKey('IppURL')) { throw 'IPP unavailable' }
+  docker:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: npm ci && npm test
+      - run: |
+          export TRAYS_URL=http://127.0.0.1:3000 TRAYS_PASSWORD=$(openssl rand -hex 20) CUPSPASSWORD=$(openssl rand -hex 20)
+          docker compose up -d --build
+          sleep 12
+          docker compose exec -T trays lpstat -r
+          docker compose exec -T trays avahi-daemon --check
+          docker compose exec -T trays lpadmin -p Sample -D 'Sample Office' -E -v socket://192.0.2.1 -m raw -o printer-is-shared=true
+          curl -fsS -c /tmp/session -H 'Content-Type: application/json' -H 'X-Trays: 1' -d "{\"username\":\"admin\",\"password\":\"$TRAYS_PASSWORD\"}" http://127.0.0.1:3000/login
+          curl -fsS -b /tmp/session -H 'Content-Type: application/json' -H 'X-Trays: 1' -d '{"action":"sync"}' http://127.0.0.1:3000/change
+          curl -fsS -b /tmp/session http://127.0.0.1:3000/state | jq -e '.cupsOK and .queues[0].name=="Sample Office"'
+      - if: failure()
+        run: docker logs $(docker ps -aq | head -1) 2>&1 | tail -90
