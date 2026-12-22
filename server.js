@@ -70,8 +70,36 @@ function save(message, change = false) {
   );
 }
 save();
-const sessions = new Map(),
-  attempts = new Map();
+const attempts = new Map();
+// Keep only digests on disk. A new admin password revokes every browser.
+db.exec(`
+  CREATE TABLE IF NOT EXISTS sessions (id BLOB PRIMARY KEY, state TEXT, state_until INTEGER);
+  CREATE TABLE IF NOT EXISTS session_owner (id INTEGER PRIMARY KEY, tag BLOB);
+`);
+const owner = crypto
+  .createHmac("sha256", vault)
+  .update("trays-session-owner")
+  .update(password)
+  .digest();
+if (
+  !owner.equals(
+    db.prepare("SELECT tag FROM session_owner WHERE id=1").get()?.tag ||
+      Buffer.alloc(0),
+  )
+) {
+  db.exec("DELETE FROM sessions");
+  db.prepare("INSERT OR REPLACE INTO session_owner VALUES(1,?)").run(owner);
+}
+const forget = db.prepare("DELETE FROM sessions WHERE id=?");
+function remember(res, sid) {
+  // Renew browser storage on use. No idle or absolute server timeout.
+  res.cookie("trays", sid, {
+    httpOnly: true,
+    sameSite: "lax",
+    secure,
+    maxAge: 400 * 86400000,
+  });
+}
 app.disable("x-powered-by");
 app.use((req, res, next) => {
   res.set({
@@ -190,24 +218,24 @@ app.post("/login", (req, res) => {
     return res.status(401).send("Check the local admin credentials.");
   }
   const sid = token();
-  sessions.set(sid, { until: Date.now() + 28800000 });
-  res
-    .cookie("trays", sid, {
-      httpOnly: true,
-      sameSite: "lax",
-      secure,
-      maxAge: 28800000,
-    })
-    .json({});
+  if (req.sid) forget.run(hash(req.sid));
+  db.prepare("INSERT INTO sessions(id) VALUES(?)").run(hash(sid));
+  remember(res, sid);
+  res.json({});
 });
 app.use((req, res, next) => {
-  req.session = sessions.get(req.sid);
-  if (!(req.session?.until > Date.now())) return res.sendStatus(401);
+  if (!req.sid) return res.sendStatus(401);
+  req.sessionId = hash(req.sid);
+  if (!db.prepare("SELECT 1 FROM sessions WHERE id=?").get(req.sessionId))
+    return res.sendStatus(401);
+  if (req.path !== "/logout") remember(res, req.sid);
   next();
 });
 app.post("/logout", (req, res) => {
-  sessions.delete(req.sid);
-  res.clearCookie("trays").json({});
+  forget.run(req.sessionId);
+  res
+    .clearCookie("trays", { httpOnly: true, sameSite: "lax", secure })
+    .json({});
 });
 app.get("/state", (_, res) => {
   const { agent, secret, groups, reports, ...view } = s;
@@ -298,8 +326,14 @@ async function sync() {
 }
 const redirect = origin + "/consent";
 app.get("/consent", async (req, res) => {
-  need(req.session.state && check(req.query.state, req.session.state));
-  delete req.session.state;
+  need(
+    typeof req.query.state === "string" &&
+      db
+        .prepare(
+          "UPDATE sessions SET state=NULL, state_until=NULL WHERE id=? AND state=? AND state_until>?",
+        )
+        .run(req.sessionId, req.query.state, Date.now()).changes === 1,
+  );
   if (req.query.admin_consent === "True" && req.query.tenant === s.tenant)
     await sync();
   else {
@@ -372,7 +406,12 @@ app.post("/change", async (req, res) => {
         await sync();
         return res.json({});
       }
-      req.session.state = token();
+      const state = token();
+      db.prepare("UPDATE sessions SET state=?, state_until=? WHERE id=?").run(
+        state,
+        Date.now() + 15 * 60000,
+        req.sessionId,
+      );
       return res.json({
         url:
           "https://login.microsoftonline.com/" +
@@ -382,7 +421,7 @@ app.post("/change", async (req, res) => {
             client_id: s.client,
             scope: "https://graph.microsoft.com/.default",
             redirect_uri: redirect,
-            state: req.session.state,
+            state,
           }),
       });
     }
@@ -480,10 +519,11 @@ app.use((err, req, res, next) =>
 );
 const server = require("node:http").createServer(app);
 server.listen(Number(env.PORT || 632), env.LISTEN || "127.0.0.1", () =>
-  console.log("Trays · " + origin),
+  console.log(
+    "Trays · " + origin + " · listening on port " + server.address().port,
+  ),
 );
 sync();
 setInterval(() => {
   if (Date.now() - (s.lastCups || 0) >= s.interval * 60000) sync();
-  for (const [id, v] of sessions) if (v.until < Date.now()) sessions.delete(id);
 }, 60000);
