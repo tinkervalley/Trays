@@ -137,7 +137,7 @@ function login() {
     "</div>";
   icons();
 }
-const brand = '<div class="brand">' + icon("layers") + " Trays</div>";
+const brand = '<div class="brand"><img src="/trays.svg" width="36" height="36" alt="">Trays</div>';
 async function load() {
   s = await api("state");
   hosts = [...new Set(s.reports.map((c) => c.host))];
