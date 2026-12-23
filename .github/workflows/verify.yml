@@ -19,6 +19,11 @@ jobs:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: npm ci && node tests/windows-update.cjs
+        shell: bash
       - shell: powershell
         run: |
           foreach ($name in 'bootstrap.ps1','sync.ps1') {
@@ -74,7 +79,7 @@ jobs:
           unzip -p /tmp/Trays.zip Trays.pkg | cmp - macos/Trays.pkg
           unzip -p /tmp/Trays.zip Trays.json | jq -e '.server == "http://127.0.0.1:632" and (.publicKey | length == 44)'
           grep -q Register-ScheduledTask /tmp/deploy.ps1
-          node -e "const text=require('fs').readFileSync('/tmp/deploy.ps1','utf8'); const data=text.match(/FromBase64String\('([A-Za-z0-9+/=]+)'\)/)[1]; require('assert')(Buffer.from(data,'base64').toString().includes('http://127.0.0.1:632/agent'))"
+          grep -q /windows/agent /tmp/deploy.ps1
           curl -fsS -b /tmp/session -H 'Content-Type: application/json' -H 'X-Trays: 1' -d '{"action":"sync"}' http://127.0.0.1:632/change
           curl -fsS -b /tmp/session http://127.0.0.1:632/state | jq -e '.cupsOK and .queues[0].name=="Sample Office"'
           # Verify the CP5225dn driver over IPP without sending any jobs.

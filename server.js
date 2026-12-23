@@ -146,6 +146,58 @@ app.use(express.static("public"));
 app.get("/icons.js", (_, res) =>
   res.sendFile(__dirname + "/node_modules/lucide/dist/umd/lucide.min.js"),
 );
+// Windows PowerShell 5.1 supports RSA verification without an extra runtime.
+// Keep this key outside the settings object returned by /state.
+db.exec(
+  "CREATE TABLE IF NOT EXISTS windows_signer (id INTEGER PRIMARY KEY, private_key TEXT)",
+);
+if (!db.prepare("SELECT 1 FROM windows_signer WHERE id=1").get()) {
+  const { privateKey } = crypto.generateKeyPairSync("rsa", {
+    modulusLength: 3072,
+  });
+  db.prepare("INSERT INTO windows_signer VALUES(1,?)").run(
+    seal(privateKey.export({ type: "pkcs8", format: "pem" })),
+  );
+}
+const windowsKey = crypto.createPrivateKey(
+  unseal(
+    db.prepare("SELECT private_key FROM windows_signer WHERE id=1").get()
+      .private_key,
+  ),
+);
+const pub = crypto.createPublicKey(windowsKey).export({ format: "jwk" });
+const b64 = (x) => Buffer.from(x, "base64url").toString("base64");
+const publicXml =
+  "<RSAKeyValue><Modulus>" +
+  b64(pub.n) +
+  "</Modulus><Exponent>" +
+  b64(pub.e) +
+  "</Exponent></RSAKeyValue>";
+const windowsClient = Buffer.from(
+  fs
+    .readFileSync("sync.ps1", "utf8")
+    .replace("TRAYS_ORIGIN", origin)
+    .replace("TRAYS_TOKEN", s.agent),
+);
+const digest = hash(windowsClient).toString("base64");
+app.post("/windows/agent", (req, res) => {
+  if (!check(req.headers.authorization, "Bearer " + s.agent))
+    return res.sendStatus(401);
+  const { nonce, current } = req.body;
+  need(typeof nonce === "string" && /^[a-f0-9]{32}$/.test(nonce));
+  const signature = crypto
+    .sign(
+      "sha256",
+      Buffer.from("Trays-Windows-v1:" + nonce + ":" + digest),
+      windowsKey,
+    )
+    .toString("base64");
+  res.json({
+    digest,
+    signature,
+    ...(current === digest ? {} : { script: windowsClient.toString("base64") }),
+  });
+});
 app.post("/agent", (req, res) => {
   if (!check(req.headers.authorization, "Bearer " + s.agent))
     return res.sendStatus(401);
@@ -350,16 +402,14 @@ app.get("/mac/Trays.zip", (_, res) => {
   zip.end();
 });
 app.get("/install", (req, res) => {
-  const client = fs
-    .readFileSync("sync.ps1", "utf8")
-    .replace("TRAYS_ORIGIN", origin)
-    .replace("TRAYS_TOKEN", s.agent);
   res
     .attachment("Install-Trays.ps1")
     .send(
       fs
         .readFileSync("bootstrap.ps1", "utf8")
-        .replace("CLIENT_DATA", Buffer.from(client).toString("base64")),
+        .replace("TRAYS_ORIGIN", origin)
+        .replace("TRAYS_TOKEN", s.agent)
+        .replace("TRAYS_PUBLIC_KEY", publicXml),
     );
 });
 let syncing;

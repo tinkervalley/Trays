@@ -396,12 +396,13 @@ function deployment() {
       bar +
       card(
         "Windows Group Policy",
-        "<p>Install the computer and user tasks from one startup script. Each client checks in every " +
+        "<p>Install the startup script once. At each boot it checks this Trays server for a signed Windows agent update. Both tasks use the same local copy and check printer assignments every " +
           s.interval +
           " minutes.</p>" +
           '<a class="button primary" href="/install">' +
           icon("download") +
           "Download Install-Trays.ps1</a>" +
+          "<p>Replacing an older embedded script? Replace it once in the GPO. Future agent updates arrive at startup after you update the Trays container.</p>" +
           "<ol><li>Confirm that clients can reach <code>" +
           e(s.origin) +
           "</code> and <code>" +

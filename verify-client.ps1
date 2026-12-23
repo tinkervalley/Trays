@@ -50,16 +50,3 @@ if (!$script:result.errors.Count -or $script:result.verified.Count) { throw 'Uni
 function Get-PrinterPort { [pscustomobject]@{ Name='IPP-opaque'; DeviceURI='ipp://trays/printers/demo' } }
 & $run -Scope Computer
 if ($script:result.verified.Count -ne 1 -or !$script:result.printers[0].observedUrl) { throw 'Live port verification failed' }
-# Validate the installer against the actual scheduler parameter sets without registering tasks.
-function Register-ScheduledTask {
-    param($TaskName,$Principal,$Action,$Trigger,$Settings,[switch]$Force)
-    if ($Trigger.Count -ne 2 -or !$Principal -or !$Action -or !$Settings) { throw 'Invalid task' }
-    $script:count++
-}
-function Start-ScheduledTask {}
-$script:count=0
-$env:ProgramFiles = $env:RUNNER_TEMP
-if (!$env:ProgramFiles) { throw 'Run installer smoke in CI only' }
-$scriptText=(Get-Content bootstrap.ps1 -Raw).Replace('CLIENT_DATA',[Convert]::ToBase64String([IO.File]::ReadAllBytes((Resolve-Path sync.ps1).Path)))
-& ([scriptblock]::Create($scriptText))
-if ($script:count -ne 2) { throw 'Expected both tasks' }
