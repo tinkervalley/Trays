@@ -201,6 +201,22 @@ function reportsFor(host) {
     all,
   };
 }
+function computerUsers(host, users) {
+  // Reports are newest first. Keep the domain to distinguish local accounts.
+  const names = new Map();
+  for (const report of users) {
+    const name = report.user?.trim();
+    if (name && !names.has(name.toLowerCase()))
+      names.set(name.toLowerCase(), name);
+  }
+  if (!names.size && !s.primary[host]) return "—";
+  return (
+    '<div class="computer-users">' +
+    [...names.values()].map(e).join("<br>") +
+    (!names.size ? "Primary · " + e(s.primary[host]) : "") +
+    "</div>"
+  );
+}
 function computers(limit) {
   return table(
     ["Computer", "Users", "Verified", "Extras", "Computer report", "Status"],
@@ -211,7 +227,7 @@ function computers(limit) {
           "<small>" +
           e(machine?.platform || "Windows") +
           "</small>",
-        machine?.platform === "macOS" ? "—" : users.length,
+        computerUsers(host, users),
         machine
           ? machine.assigned.filter((q) => machine.verified.includes(q.url))
               .length +
@@ -624,7 +640,7 @@ function render() {
     printers,
     computers: () =>
       repairPanel() +
-      '<section class="panel"><div class="heading spread"><h2>Computer inventory</h2><input type="search" aria-label="Filter reports" placeholder="Find a computer…"></div>' +
+      '<section class="panel"><div class="heading spread"><h2>Computer inventory</h2><input type="search" aria-label="Filter reports" placeholder="Find a computer or user…"></div>' +
       computers() +
       "</section>",
     extras: extraPage,
