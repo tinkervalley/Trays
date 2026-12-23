@@ -151,4 +151,62 @@ function plan(s, c) {
     revision: s.revision,
   };
 }
-module.exports = { plan, key };
+// Only local, assigned IPP queues are eligible. Never infer a target from an extra.
+function candidates(s, c, policy) {
+  if (c.platform === "macOS" || c.scope !== "Computer" || policy.blocks.length)
+    return [];
+  return policy.desired.flatMap((q) => {
+    if (c.verified.includes(q.url)) return [];
+    const found = c.printers.filter(
+      (p) => p.name.toLowerCase() === q.name.toLowerCase(),
+    );
+    if (found.length !== 1) return [];
+    const p = found[0];
+    if (
+      !p.port ||
+      p.driver !== "Microsoft IPP Class Driver" ||
+      s.rules.some((w) => matches(p, w, c.host))
+    )
+      return [];
+    return [
+      {
+        name: p.name,
+        driver: p.driver,
+        port: p.port,
+        url: q.url,
+        device: c.device,
+      },
+    ];
+  });
+}
+function repairBatch(s) {
+  const rows = [];
+  for (const c of s.reports) {
+    if (
+      c.scope !== "Computer" ||
+      c.platform === "macOS" ||
+      !Number.isInteger(c.revision)
+    )
+      continue;
+    for (const target of candidates(s, c, plan(s, c))) {
+      if (!c.repairs?.some((r) => sameRepair(r, target)))
+        rows.push({ host: c.host, ...target });
+    }
+  }
+  return rows.sort(
+    (a, b) => a.host.localeCompare(b.host) || a.name.localeCompare(b.name),
+  );
+}
+function sameRepair(a, b) {
+  return key(a) === key(b) && a.url === b.url && a.device === b.device;
+}
+// Consume on dispatch. A lost response must never cause a second destructive attempt.
+function takeRepairs(s, c, policy) {
+  if (!c.repairs?.length || policy.blocks.length || s.mode === "Inventory")
+    return [];
+  const eligible = candidates(s, c, policy);
+  const batch = c.repairs.filter((r) => eligible.some((p) => sameRepair(p, r)));
+  c.repairs = [];
+  return batch;
+}
+module.exports = { plan, key, repairBatch, takeRepairs };

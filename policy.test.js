@@ -137,3 +137,40 @@ test("Mac uses the queue URI and recognizes an existing IPPS queue and descripti
   assert.equal(result.extras.length, 0);
   assert.equal(result.remove.length, 0);
 });
+
+test("Windows repair requires an eligible, unchanged assignment and dispatches once", () => {
+  const { repairBatch, takeRepairs } = require("./policy");
+  const { s, c } = fixture();
+  c.printers = [
+    { name: "Office", port: "WSD-1", driver: "Microsoft IPP Class Driver" },
+  ];
+  Object.assign(c, { revision: 1, verified: [] });
+  s.reports = [c];
+  assert.deepEqual(repairBatch(s), []);
+  s.mode = "Deploy";
+  const batch = repairBatch(s);
+  assert.equal(batch.length, 1);
+  for (const patch of [
+    { scope: "S-1-123" },
+    { platform: "macOS" },
+    { verified: [batch[0].url] },
+    { printers: [] },
+    { revision: undefined },
+  ]) {
+    assert.deepEqual(repairBatch({ ...s, reports: [{ ...c, ...patch }] }), []);
+  }
+  s.rules = [{ field: "name", value: "Off*" }];
+  assert.deepEqual(repairBatch(s), []);
+  s.rules = [];
+  c.repairs = batch;
+  assert.deepEqual(repairBatch(s), []);
+  s.cupsOK = false;
+  assert.deepEqual(takeRepairs(s, c, plan(s, c)), []);
+  assert.equal(c.repairs.length, 1);
+  s.cupsOK = true;
+  c.printers[0].port = "WSD-2";
+  assert.deepEqual(takeRepairs(s, c, plan(s, c)), []);
+  c.repairs = repairBatch(s);
+  assert.equal(takeRepairs(s, c, plan(s, c)).length, 1);
+  assert.deepEqual(takeRepairs(s, c, plan(s, c)), []);
+});

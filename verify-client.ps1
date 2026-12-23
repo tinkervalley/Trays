@@ -16,7 +16,16 @@ function Invoke-RestMethod {
     param($Body)
     $data = [Text.Encoding]::UTF8.GetString($Body) | ConvertFrom-Json
     if ($data.phase -eq 'before') {
-        return @{desired=@(@{name='Office';url='ipp://trays:631/printers/demo'});revision=1;interval=30;remove=@(@{name='Old';driver='Legacy';port='USB'})}
+        $response = @{desired=@(@{name='Office';url='ipp://trays:631/printers/demo'});revision=1;interval=30;remove=@(@{name='Old';driver='Legacy';port='USB'})}
+        if ($script:issue) {
+            $encoded = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes('[{"name":"Office","url":"ipp://trays:631/printers/demo","port":"IPP-opaque","driver":"Microsoft IPP Class Driver"}]'))
+            $digest = [Convert]::ToBase64String([Security.Cryptography.SHA256]::Create().ComputeHash($Body))
+            $bytes = [Text.Encoding]::ASCII.GetBytes("Trays-Repair-v1:${digest}:$encoded")
+            $sig = $script:signer.SignData($bytes,[Security.Cryptography.HashAlgorithmName]::SHA256,[Security.Cryptography.RSASignaturePadding]::Pkcs1)
+            if ($script:issue -eq 'invalid') { $sig[0] = $sig[0] -bxor 1 }
+            $response.repair = @{payload=$encoded;signature=[Convert]::ToBase64String($sig)}
+        }
+        return $response
     }
     $script:result=$data
 }
@@ -50,3 +59,26 @@ if (!$script:result.errors.Count -or $script:result.verified.Count) { throw 'Uni
 function Get-PrinterPort { [pscustomobject]@{ Name='IPP-opaque'; DeviceURI='ipp://trays/printers/demo' } }
 & $run -Scope Computer
 if ($script:result.verified.Count -ne 1 -or !$script:result.printers[0].observedUrl) { throw 'Live port verification failed' }
+$script:signer = [Security.Cryptography.RSA]::Create()
+$run = [scriptblock]::Create((Get-Content sync.ps1 -Raw).Replace('TRAYS_PUBLIC_KEY',$script:signer.ToXmlString($false)))
+$script:issue='valid'
+$script:removed=$null
+function Get-PrintJob { if ($script:busy) { 'Job' } }
+& $run -Scope Computer
+if ($script:removed) { throw 'Already verified printer removed' }
+function Get-PrinterPort {}
+$script:busy=$true
+& $run -Scope Computer
+if ($script:removed -or !$script:result.errors.Count) { throw 'Busy queue not protected' }
+$script:busy=$false
+$script:issue='invalid'
+& $run -Scope Computer
+if ($script:removed -or !$script:result.errors.Count) { throw 'Invalid repair authorization accepted' }
+$script:issue='valid'
+$script:inventory[0].PortName='changed'
+& $run -Scope Computer
+if ($script:removed) { throw 'Changed port removed' }
+$script:inventory[0].PortName='IPP-opaque'
+& $run -Scope Computer
+if ($script:removed -ne 'Office' -or !$script:reg.Managed -or $script:result.errors.Count -or $script:result.verified.Count -ne 1) { throw "Repair failed: $($script:result.errors)" }
+$script:signer.Dispose()

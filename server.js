@@ -2,7 +2,7 @@ const express = require("express"),
   fs = require("node:fs"),
   crypto = require("node:crypto");
 const { DatabaseSync } = require("node:sqlite");
-const { plan, key } = require("./policy"),
+const { plan, key, repairBatch, takeRepairs } = require("./policy"),
   { discover, directory } = require("./integrations");
 const app = express(),
   env = process.env,
@@ -177,7 +177,8 @@ const windowsClient = Buffer.from(
   fs
     .readFileSync("sync.ps1", "utf8")
     .replace("TRAYS_ORIGIN", origin)
-    .replace("TRAYS_TOKEN", s.agent),
+    .replace("TRAYS_TOKEN", s.agent)
+    .replace("TRAYS_PUBLIC_KEY", publicXml),
 );
 const digest = hash(windowsClient).toString("base64");
 app.post("/windows/agent", (req, res) => {
@@ -293,6 +294,7 @@ app.post("/agent", (req, res) => {
     pending: (old?.pending || []).filter((k) =>
       printers.some((p) => key(p) === k),
     ),
+    repairs: old?.repairs || [],
     errors: list(errors),
     actions: list(actions),
     verified: list(verified),
@@ -303,13 +305,48 @@ app.post("/agent", (req, res) => {
   if (old) s.reports.splice(s.reports.indexOf(old), 1);
   s.reports.unshift(c);
   const result = plan(s, c);
+  let dispatch = null;
+  if (
+    !mac &&
+    scope === "Computer" &&
+    phase === "before" &&
+    typeof req.body.repairNonce === "string" &&
+    /^[a-f0-9]{32}$/.test(req.body.repairNonce) &&
+    c.repairs.length
+  ) {
+    const previous = c.repairs.length;
+    const batch = takeRepairs(s, c, result);
+    if (!c.repairs.length)
+      dispatch =
+        host +
+        " · Reinstalls sent: " +
+        batch.length +
+        ", skipped after inventory or assignment changes: " +
+        (previous - batch.length);
+    if (batch.length) {
+      const payload = Buffer.from(JSON.stringify(batch)).toString("base64");
+      const message =
+        "Trays-Repair-v1:" +
+        req.inventoryDigest.toString("base64") +
+        ":" +
+        payload;
+      result.repair = {
+        payload,
+        signature: crypto
+          .sign("sha256", Buffer.from(message), windowsKey)
+          .toString("base64"),
+      };
+      // Keep cleanup separate from this repair pass.
+      result.remove = [];
+    }
+  }
   save(
     phase === "after"
       ? host +
           " · " +
           (c.errors.concat(c.actions).join(" · ").slice(0, 1500) ||
             "Inventory updated")
-      : null,
+      : dispatch,
   );
   if (mac) {
     const payload = Buffer.from(
@@ -382,6 +419,7 @@ app.get("/state", (_, res) => {
   res.json({
     ...view,
     origin,
+    repairBatch: repairBatch(s),
     configured: !!secret,
     groups: groups.map((g) => ({
       id: g.id,
@@ -652,6 +690,26 @@ app.post("/change", async (req, res) => {
       s.rules = s.rules.filter((x) => x.id !== b.id);
       message = "Whitelist rule removed";
       break;
+    case "reinstall": {
+      const rows = repairBatch(s);
+      need(
+        rows.length && JSON.stringify(rows) === JSON.stringify(b.rows),
+        "Inventory changed. Refresh and review the list again.",
+      );
+      for (const { host, ...target } of rows) {
+        const c = s.reports.find(
+          (r) => r.host === host && r.scope === "Computer",
+        );
+        (c.repairs ??= []).push(target);
+      }
+      save("Windows printer reinstalls queued: " + rows.length);
+      return res.json({});
+    }
+    case "cancelReinstalls": {
+      for (const c of s.reports) c.repairs = [];
+      save("Canceled all pending Windows printer reinstalls");
+      return res.json({});
+    }
     case "remove": {
       const c = s.reports.find((x) => x.host === b.host && x.scope === b.scope);
       need(

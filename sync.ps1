@@ -72,9 +72,27 @@ function Send-Inventory($phase) {
     $report.phase = $phase
     $report.printers = @(Read-Inventory)
     $json = $report | ConvertTo-Json -Depth 6 -Compress
+    if ($phase -eq 'before') { $script:requestBytes = [Text.Encoding]::UTF8.GetBytes($json) }
     Invoke-RestMethod -Method Post -Uri 'TRAYS_ORIGIN/agent' -MaximumRedirection 0 -Headers @{Authorization='Bearer TRAYS_TOKEN'} -Body ([Text.Encoding]::UTF8.GetBytes($json)) -ContentType 'application/json' -TimeoutSec 45
 }
+if ($machine) { $report.repairNonce = [guid]::NewGuid().ToString('N') }
 $plan = Send-Inventory 'before'
+$repairs = @()
+if ($machine -and $plan.repair) {
+    $sha = [Security.Cryptography.SHA256]::Create()
+    $rsa = [Security.Cryptography.RSA]::Create()
+    try {
+        $digest = [Convert]::ToBase64String($sha.ComputeHash($script:requestBytes))
+        $payload = [string]$plan.repair.payload
+        $data = [Text.Encoding]::ASCII.GetBytes("Trays-Repair-v1:${digest}:$payload")
+        $rsa.FromXmlString('TRAYS_PUBLIC_KEY')
+        if (!$rsa.VerifyData($data, [Convert]::FromBase64String($plan.repair.signature), [Security.Cryptography.HashAlgorithmName]::SHA256, [Security.Cryptography.RSASignaturePadding]::Pkcs1)) {
+            throw 'Invalid reinstall authorization. Refresh the computer agent.'
+        }
+        $repairs = @([Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($payload)) | ConvertFrom-Json | ForEach-Object { $_ })
+    } catch { $report.errors += $_.Exception.Message }
+    finally { $sha.Dispose(); $rsa.Dispose() }
+}
 $report.revision = $plan.revision
 function Find-Queue($name) {
     Get-Printer | Where-Object { $_.Name -eq $name -and $_.Type -eq 'Local' } | Select-Object -First 1
@@ -82,6 +100,22 @@ function Find-Queue($name) {
 foreach ($q in $plan.desired) {
     try {
         $p = Find-Queue $q.name
+        $repair = @($repairs | Where-Object { $_.name -eq $q.name -and $_.url -ceq $q.url })
+        if ($machine -and $p -and $repair.Count -eq 1 -and !(Test-Queue $p $q)) {
+            $target = $repair[0]
+            if ($p.DriverName -ne 'Microsoft IPP Class Driver' -or $p.DriverName -ne $target.driver -or !$p.PortName -or $p.PortName -ne $target.port) {
+                throw 'Reinstall skipped because the queue changed.'
+            }
+            if ($p.Shared) { throw 'Reinstall skipped because this printer is shared.' }
+            if (@(Get-PrintJob -PrinterName ([WildcardPattern]::Escape($p.Name)) -ErrorAction Stop).Count) {
+                throw 'Reinstall skipped because jobs are pending. Queue another repair after printing finishes.'
+            }
+            Remove-Printer -InputObject $p -Confirm:$false -ErrorAction Stop
+            $observed.Remove([string]$p.PortName)
+            $p = Find-Queue $q.name
+            if ($p) { throw 'Reinstall stopped because the old queue is still present.' }
+            $report.actions += "Removed $($q.name) for reinstall"
+        }
         if (!$p) {
             Add-Printer -Name $q.name -IppURL $q.url
             $p = Find-Queue $q.name
@@ -111,7 +145,7 @@ if (!$machine -and $plan.remove.Count) {
         }
     }
 }
-if (!$report.errors.Count -and (!$machine -or $report.verified.Count -gt 0)) {
+if (!$plan.repair -and !$report.errors.Count -and (!$machine -or $report.verified.Count -gt 0)) {
     foreach ($p in $plan.remove) {
         try {
             $current = @(Get-Printer | Where-Object {

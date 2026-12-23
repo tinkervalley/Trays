@@ -589,6 +589,33 @@ function settings() {
       : "")
   );
 }
+function repairPanel() {
+  const pending = s.reports.reduce((n, c) => n + (c.repairs?.length || 0), 0);
+  return card(
+    "Windows printer repair",
+    "<p>Reinstall assigned, unverified Microsoft IPP printers once at the next computer sync. Verified, whitelisted and extra printers are excluded.</p>" +
+      '<div class="actions">' +
+      (s.repairBatch.length
+        ? btn(
+            "reviewReinstalls",
+            "Reinstall unverified printers (" + s.repairBatch.length + ")",
+            "",
+            "refresh-cw",
+          )
+        : "<small>" +
+          (s.mode === "Inventory"
+            ? "Inventory mode prevents repair."
+            : "No eligible printers in completed reports.") +
+          "</small>") +
+      (pending
+        ? btn("cancelReinstalls", "Cancel pending reinstalls (" + pending + ")")
+        : "") +
+      "</div>" +
+      (pending
+        ? "<small>Waiting for the updated Windows agent and an eligible sync. Offline PCs stay queued.</small>"
+        : ""),
+  );
+}
 function render() {
   page = location.hash.slice(1);
   if (!Object.hasOwn(pages, page)) page = "dashboard";
@@ -596,6 +623,7 @@ function render() {
     dashboard,
     printers,
     computers: () =>
+      repairPanel() +
       '<section class="panel"><div class="heading spread"><h2>Computer inventory</h2><input type="search" aria-label="Filter reports" placeholder="Find a computer…"></div>' +
       computers() +
       "</section>",
@@ -698,9 +726,13 @@ function scopeDetails(c) {
     time(c.at) +
     "</small>" +
     errors +
-    (windows && c.errors.some((x) => /Trays has no installation record/i.test(x))
+    (c.repairs?.length
+      ? notice("Reinstall pending: " + c.repairs.map((r) => r.name).join(", "))
+      : "") +
+    (windows &&
+    c.errors.some((x) => /Trays has no installation record/i.test(x))
       ? notice(
-          "The printer exists, but its port alone cannot confirm the destination. An older agent may have installed it without saving the address. Check a test job in CUPS. To restore verification, review cleanup rules, wait for pending jobs to finish and let the updated agent reinstall only the affected queue after you remove it.",
+          "The printer exists, but its port alone cannot confirm the destination. An older agent may have installed it without saving the address. Check a test job in CUPS. Use Windows printer repair on the Computers page to review and queue a reinstall.",
           true,
         )
       : "") +
@@ -911,6 +943,41 @@ document.addEventListener("click", async (ev) => {
         );
         break;
       }
+      case "reviewReinstalls":
+        show(
+          "Reinstall unverified printers?",
+          notice(
+            "This removes and recreates each listed queue once. Preferences may reset. If installation fails, the printer may be unavailable until a later sync. Shared queues and queues with pending jobs are skipped.",
+            true,
+          ) +
+            "<p>All computers are included, regardless of the search filter. Review cleanup rules before continuing. Normal cleanup can resume after verification.</p>" +
+            table(
+              ["Computer", "Printer", "Current port", "New destination"],
+              s.repairBatch.map((r) => [
+                e(r.host),
+                e(r.name),
+                e(r.port),
+                e(r.url),
+              ]),
+              "",
+            ) +
+            '<div class="actions">' +
+            btn(
+              "reinstall",
+              "Queue " + s.repairBatch.length + " reinstalls",
+              "primary",
+            ) +
+            btn("close", "Cancel") +
+            "</div>",
+        );
+        break;
+      case "reinstall":
+        await change("reinstall", { rows: s.repairBatch });
+        break;
+      case "cancelReinstalls":
+        if (confirm("Cancel all reinstalls that have not yet been sent?"))
+          await change("cancelReinstalls");
+        break;
       case "review":
         review(i);
         break;
