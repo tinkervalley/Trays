@@ -46,3 +46,39 @@ $global:traysmode='online'
 & $Installer
 if ((Get-Content $target -Raw) -ne $original -or (Get-Content "$target.previous" -Raw) -ne $old) { throw 'Upgrade failed' }
 Write-Host 'Windows bootstrap integration passed'
+
+# Exercise the signed agent's migration before the early interval return.
+# The scheduler is mocked, but task definitions, compiler and launched process are real.
+$global:traysUserTask = [pscustomobject]@{
+    Principal = New-ScheduledTaskPrincipal -GroupId 'S-1-5-32-545' -RunLevel Limited
+    Actions = @(New-ScheduledTaskAction -Execute "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe" -Argument ('-NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy RemoteSigned -File "{0}" -Scope User' -f $target))
+}
+$originalAction = $global:traysUserTask.Actions
+$global:traysUpdates = 0
+function global:Get-ScheduledTask { param($TaskName,$TaskPath) if ($TaskName -ne 'Trays - User' -or $TaskPath -ne '\') { throw 'Unexpected task' }; $global:traysUserTask }
+function global:Set-ScheduledTask { param($TaskName,$TaskPath,$Action) if ($TaskName -ne 'Trays - User' -or $TaskPath -ne '\') { throw 'Unexpected task' }; $global:traysUserTask.Actions=@($Action); $global:traysUpdates++ }
+$bootTime = [datetime]::UtcNow
+function Get-CimInstance { @{LastBootUpTime=$bootTime} }
+function Get-ItemProperty { @{Session="$($bootTime.Ticks)";NextRun=[datetime]::MaxValue.Ticks} }
+function Test-Path { $true }
+& $target -Scope Computer
+$launcher = Join-Path $env:ProgramFiles 'Trays\TraysUser-v1.exe'
+if ($global:traysUpdates -ne 1 -or $global:traysUserTask.Actions[0].Execute -ne $launcher) { throw 'User action was not migrated' }
+& $target -Scope Computer
+if ($global:traysUpdates -ne 1) { throw 'Rewrote migrated action' }
+$global:traysUserTask.Actions=$originalAction
+& $target -Scope Computer
+if ($global:traysUpdates -ne 2) { throw 'Failed to migrate again after startup GPO' }
+$agentBytes = [IO.File]::ReadAllBytes($launcher)
+$pe = [BitConverter]::ToInt32($agentBytes,60)
+if ([BitConverter]::ToUInt16($agentBytes,$pe+92) -ne 2) { throw 'Expected Windows GUI subsystem' }
+[IO.File]::WriteAllText($target,@'
+param($Scope)
+if ($Scope -ne 'User') { exit 4 }
+Add-Type -Namespace TraysTest -Name Console -MemberDefinition '[System.Runtime.InteropServices.DllImport("kernel32.dll")] public static extern System.IntPtr GetConsoleWindow();'
+if ([TraysTest.Console]::GetConsoleWindow() -ne [IntPtr]::Zero) { exit 5 }
+exit 37
+'@)
+$process=[Diagnostics.Process]::Start($launcher)
+if (!$process.WaitForExit(30000) -or $process.ExitCode -ne 37) { throw "Windowless user sync test failed: $($process.ExitCode)" }
+Write-Host 'User task migration and console-free PowerShell passed'

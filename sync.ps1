@@ -1,13 +1,87 @@
 param([ValidateSet('Computer','User')][string]$Scope)
 $ErrorActionPreference = 'Stop'
 $machine = $Scope -eq 'Computer'
+# Existing startup GPOs register the original PowerShell action on every boot.
+# Reconcile only our user action before the printer sync timer can return early.
+function Update-TraysUserTask {
+    $root = Join-Path $env:ProgramFiles 'Trays'
+    $file = Join-Path $root 'Sync.ps1'
+    if ($PSCommandPath -ne $file) { return }
+    $task = Get-ScheduledTask -TaskName 'Trays - User' -TaskPath '\' -ErrorAction Stop
+    $launcher = Join-Path $root 'TraysUser-v1.exe'
+    $old = $task.Actions[0]
+    $ps = "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe"
+    $expected = '-NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy RemoteSigned -File "{0}" -Scope User' -f $file
+    if ($task.Actions.Count -ne 1 -or !$task.Principal.GroupId -or $task.Principal.RunLevel -ne 'Limited') { return }
+    $managed = $old.Execute -eq $launcher -and !$old.Arguments
+    if (!$managed -and !($old.Execute -eq $ps -and $old.Arguments -eq $expected)) { return }
+
+    # Windows PowerShell 5.1 compiles this fixed GUI entry point once in Program Files.
+    # It takes no command line input and only runs the adjacent user agent.
+    if (![IO.File]::Exists($launcher)) {
+        $source = @'
+using System;
+using System.Diagnostics;
+using System.IO;
+
+public static class TraysUser {
+    public static int Main() {
+        try {
+            string file = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "Sync.ps1");
+            var start = new ProcessStartInfo {
+                FileName = Path.Combine(Environment.SystemDirectory, @"WindowsPowerShell\v1.0\powershell.exe"),
+                Arguments = "-NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File \"" + file + "\" -Scope User",
+                UseShellExecute = false,
+                CreateNoWindow = true
+            };
+            using (var child = Process.Start(start)) {
+                child.WaitForExit();
+                return child.ExitCode;
+            }
+        } catch (Exception) { return 1; }
+    }
+}
+'@
+        $tmp = Join-Path $root ("TraysUser-" + [guid]::NewGuid().ToString('N') + ".exe")
+        try {
+            Add-Type -TypeDefinition $source -Language CSharp -OutputType WindowsApplication -OutputAssembly $tmp -ErrorAction Stop
+            [IO.File]::Move($tmp,$launcher)
+        } finally {
+            if ([IO.File]::Exists($tmp)) { [IO.File]::Delete($tmp) }
+        }
+    }
+    if (!$managed) {
+        $action = New-ScheduledTaskAction -Execute $launcher
+        Set-ScheduledTask -TaskName 'Trays - User' -TaskPath '\' -Action $action -ErrorAction Stop | Out-Null
+    }
+}
+if ($machine) {
+    try { Update-TraysUserTask }
+    catch { $taskWarning = "Could not update Trays - User launcher: $($_.Exception.Message)" }
+}
+
+# A console-free parent must also start native tools without creating consoles.
+function Read-TraysTool($name,$arguments) {
+    $process = New-Object System.Diagnostics.Process
+    try {
+        $process.StartInfo.FileName = Join-Path ([Environment]::SystemDirectory) $name
+        $process.StartInfo.Arguments = $arguments
+        $process.StartInfo.UseShellExecute = $false
+        $process.StartInfo.CreateNoWindow = $true
+        $process.StartInfo.RedirectStandardOutput = $true
+        [void]$process.Start()
+        $output = $process.StandardOutput.ReadToEnd()
+        $process.WaitForExit()
+        if ($process.ExitCode -eq 0) { $output -split '\r?\n' | Where-Object { $_ } }
+    } finally { $process.Dispose() }
+}
 $registry = if ($machine) { 'HKLM:\SOFTWARE\Trays' } else { 'HKCU:\SOFTWARE\Trays' }
 if (!(Test-Path $registry)) { New-Item -Path $registry | Out-Null }
 $last = Get-ItemProperty -Path $registry
 $boot = (Get-CimInstance Win32_OperatingSystem).LastBootUpTime.ToUniversalTime().Ticks
-$session = if ($machine) { "$boot" } else { "$boot-$(whoami /logonid | Select-Object -Last 1)" }
+$session = if ($machine) { "$boot" } else { "$boot-$(Read-TraysTool 'whoami.exe' '/logonid' | Select-Object -Last 1)" }
 if ($last.Session -eq $session -and [datetime]::UtcNow.Ticks -lt [long]$last.NextRun) { return }
-$device = (dsregcmd /status | Select-String '^\s*DeviceId\s*:\s*([a-fA-F0-9-]+)' | Select-Object -First 1)
+$device = (Read-TraysTool 'dsregcmd.exe' '/status' | Select-String '^\s*DeviceId\s*:\s*([a-fA-F0-9-]+)' | Select-Object -First 1)
 $id = if ($device) { $device.Matches[0].Groups[1].Value } else { '' }
 $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
 $report = @{
@@ -15,6 +89,7 @@ $report = @{
     scope=$(if ($machine) {'Computer'} else {$identity.User.Value})
     errors=@(); actions=@(); verified=@()
 }
+if ($taskWarning) { $report.actions += $taskWarning }
 # Managed is optional until the first successful installation. Read the key
 # as a whole because Get-ItemPropertyValue can throw for a missing value.
 $store = 'HKLM:\SOFTWARE\Trays'

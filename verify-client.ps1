@@ -1,7 +1,7 @@
 $ErrorActionPreference = 'Stop'
 # Exercise the generated client against an in-memory printer inventory.
 function Get-CimInstance { @{LastBootUpTime=(Get-Date)} }
-function dsregcmd { ' DeviceId : abc' }
+
 function Get-ItemProperty { $script:reg }
 function Get-ItemPropertyValue { throw 'Property Managed does not exist' }
 function Get-Service { @{Status=$script:serviceStatus} }
@@ -44,7 +44,8 @@ function Invoke-RestMethod {
 }
 $script:inventory=@([pscustomobject]@{Name='Office';Type='Local';DriverName='Microsoft IPP Class Driver';PortName='ipp://trays:631/printers/demo'},
     [pscustomobject]@{Name='Old';Type='Local';DriverName='Legacy';PortName='USB'})
-$run=[scriptblock]::Create((Get-Content sync.ps1 -Raw))
+$client = (Get-Content sync.ps1 -Raw).Replace("Read-TraysTool 'dsregcmd.exe' '/status'", "' DeviceId : abc'")
+$run=[scriptblock]::Create($client)
 & $run -Scope Computer
 if ($script:removed -ne 'Old' -or $script:result.verified.Count -ne 1 -or $script:result.errors.Count) { throw 'Verified deployment failed' }
 $script:inventory += [pscustomobject]@{Name='Old';Type='Local';DriverName='Legacy';PortName='USB'}
@@ -73,7 +74,7 @@ function Get-PrinterPort { [pscustomobject]@{ Name='IPP-opaque'; DeviceURI='ipp:
 & $run -Scope Computer
 if ($script:result.verified.Count -ne 1 -or !$script:result.printers[0].observedUrl) { throw 'Live port verification failed' }
 $script:signer = [Security.Cryptography.RSA]::Create()
-$run = [scriptblock]::Create((Get-Content sync.ps1 -Raw).Replace('TRAYS_PUBLIC_KEY',$script:signer.ToXmlString($false)))
+$run = [scriptblock]::Create($client.Replace('TRAYS_PUBLIC_KEY',$script:signer.ToXmlString($false)))
 $script:issue='valid'
 $script:removed=$null
 function Get-PrintJob { if ($script:busy) { 'Job' } }
