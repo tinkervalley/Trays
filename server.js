@@ -198,6 +198,17 @@ app.post("/windows/agent", (req, res) => {
     ...(current === digest ? {} : { script: windowsClient.toString("base64") }),
   });
 });
+// Docker extracts the exact universal executable from the package at build time.
+const macBinary = env.TRAYS_MAC_BINARY || __dirname + "/macos/trays-agent";
+const agentDigest = fs.existsSync(macBinary)
+  ? hash(fs.readFileSync(macBinary)).toString("hex")
+  : undefined;
+app.get("/mac/agent", (req, res) => {
+  if (!check(req.headers.authorization, "Bearer " + s.agent))
+    return res.sendStatus(401);
+  if (!agentDigest) return res.sendStatus(404);
+  res.sendFile(macBinary);
+});
 app.post("/agent", (req, res) => {
   if (!check(req.headers.authorization, "Bearer " + s.agent))
     return res.sendStatus(401);
@@ -307,6 +318,7 @@ app.post("/agent", (req, res) => {
           ? { ok: true, interval: s.interval, revision: s.revision }
           : result),
         nonce: req.body.nonce,
+        agentDigest,
       }),
     );
     const sig = crypto.sign(

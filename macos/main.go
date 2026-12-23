@@ -25,6 +25,7 @@ const root = "/Library/Application Support/Trays/"
 type Config struct{ Server, Token, PublicKey string }
 type Queue struct{ Name, URL string }
 type Plan struct {
+	AgentDigest        string
 	Desired            []Queue
 	Remove             []Printer
 	Blocks             []string
@@ -224,25 +225,25 @@ func reconcile(sp spooler, r *Report, p Plan) error {
 	}
 	return err
 }
-func syncOnce(c Config, sp spooler, host string) (int, error) {
+func syncOnce(c Config, sp spooler, host string) (int, string, error) {
 	list, err := sp.inventory()
 	if err != nil {
-		return 0, err
+		return 0, "", err
 	}
 	report := Report{Host: host, Scope: "Computer", Platform: "macOS", Phase: "before", Printers: list}
 	plan, err := send(c, report)
 	if err != nil {
-		return 0, err
+		return 0, "", err
 	}
 	if err = reconcile(sp, &report, plan); err != nil {
-		return 0, err
+		return 0, "", err
 	}
 	report.Phase = "after"
 	_, err = send(c, report)
 	if len(report.Errors) > 0 {
 		log.Print(report.Errors)
 	}
-	return plan.Interval, err
+	return plan.Interval, plan.AgentDigest, err
 }
 func main() {
 	if len(os.Args) == 3 && os.Args[1] == "--check-config" {
@@ -271,9 +272,16 @@ func main() {
 		data, err := exec.Command("/usr/sbin/scutil", "--get", "LocalHostName").Output()
 		if err == nil {
 			var n int
-			n, err = syncOnce(c, systemCUPS{}, strings.TrimSpace(string(data)))
+			var digest string
+			n, digest, err = syncOnce(c, systemCUPS{}, strings.TrimSpace(string(data)))
 			if err == nil {
 				minutes = n
+				if changed, updateErr := updateAgent(c, digest, root); updateErr != nil {
+					log.Printf("Update deferred, retaining current agent: %v", updateErr)
+				} else if changed {
+					log.Print("Updated Trays. Restarting via launchd.")
+					return
+				}
 			}
 		}
 		if err != nil {

@@ -97,7 +97,7 @@ foreach ($q in $plan.desired) {
             if ($p.DriverName -ne 'Microsoft IPP Class Driver') { throw "Different driver on port '$($p.PortName)'. Queue preserved." }
             if (Get-IppAddress $p) { throw 'Windows reports a different IPP address. Queue preserved.' }
             if (Get-Receipt $p) { throw 'The saved installation address differs from the assignment. Queue preserved.' }
-            throw "Windows did not expose the IPP address for port '$($p.PortName)' and Trays has no installation record. Verify this queue before replacing it."
+            throw "Queue preserved. Windows returned port '$($p.PortName)' without an IPP address and Trays has no installation record. Cleanup paused."
         }
         $report.verified += $q.url
     } catch { $report.errors += "$($q.name) - $($_.Exception.Message)" }

@@ -78,6 +78,9 @@ jobs:
           curl -fsS -b /tmp/session http://127.0.0.1:632/mac/Trays.zip -o /tmp/Trays.zip
           unzip -p /tmp/Trays.zip Trays.pkg | cmp - macos/Trays.pkg
           unzip -p /tmp/Trays.zip Trays.json | jq -e '.server == "http://127.0.0.1:632" and (.publicKey | length == 44)'
+          token=$(unzip -p /tmp/Trays.zip Trays.json | jq -er .token)
+          curl -fsS -H "Authorization: Bearer $token" http://127.0.0.1:632/mac/agent -o /tmp/mac-trays-agent
+          test "$(wc -c < /tmp/mac-trays-agent)" -gt 1000000
           grep -q Register-ScheduledTask /tmp/deploy.ps1
           grep -q /windows/agent /tmp/deploy.ps1
           curl -fsS -b /tmp/session -H 'Content-Type: application/json' -H 'X-Trays: 1' -d '{"action":"sync"}' http://127.0.0.1:632/change

@@ -105,7 +105,7 @@ func TestRejectUntrustedPlan(t *testing.T) {
 			w.Write(data)
 		}))
 		f := &fake{list: []Printer{}}
-		_, err := syncOnce(Config{Server: srv.URL, PublicKey: base64.StdEncoding.EncodeToString(pub)}, f, "test")
+		_, _, err := syncOnce(Config{Server: srv.URL, PublicKey: base64.StdEncoding.EncodeToString(pub)}, f, "test")
 		srv.Close()
 		if err == nil || f.calls > 0 {
 			t.Fatal(mode)
@@ -124,8 +124,32 @@ func TestTraysServer(t *testing.T) {
 		t.Fatal(err)
 	}
 	f := &fake{list: []Printer{old}}
-	n, err := syncOnce(c, f, "Mac-Test")
+	n, digest, err := syncOnce(c, f, "Mac-Test")
 	if err != nil || n != 30 || f.calls != 1 || len(f.list) != 2 {
 		t.Fatal(n, err, f)
+	}
+	dir := t.TempDir()
+	if err := os.WriteFile(dir+"/trays-agent", []byte("old"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	data, _ := os.ReadFile(path)
+	if err := os.WriteFile(dir+"/Trays.json", data, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if changed, err := updateAgent(c, digest, dir); !changed || err != nil {
+		t.Fatal("update", err)
+	}
+	if changed, err := updateAgent(c, digest, dir); changed || err != nil {
+		t.Fatal("unchanged", err)
+	}
+	prior, _ := os.ReadFile(dir + "/trays-agent.previous")
+	if string(prior) != "old" {
+		t.Fatal("missing previous version")
+	}
+	if changed, err := updateAgent(c, "0000000000000000000000000000000000000000000000000000000000000000", dir); changed || err == nil {
+		t.Fatal("incorrect digest accepted")
+	}
+	if after, _ := fileDigest(dir + "/trays-agent"); after != digest {
+		t.Fatal("failed download replaced installed file")
 	}
 }

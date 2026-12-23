@@ -13,6 +13,8 @@ async function smoke() {
     mock,
     `require(process.cwd()+"/integrations").discover=async()=>[{name:"Studio",id:"studio",shared:true,status:"Idle"}]`,
   );
+  const reference = path.join(dir, "reference");
+  run("pkgutil", ["--expand-full", "macos/Trays.pkg", reference]);
   const child = spawn(process.execPath, ["-r", mock, "server.js"], {
     env: {
       ...process.env,
@@ -21,6 +23,7 @@ async function smoke() {
       TRAYS_URL: origin,
       DB: path.join(dir, "db.sqlite"),
       TRAYS_PASSWORD: "test-only",
+      TRAYS_MAC_BINARY: path.join(reference, "Scripts/trays-agent"),
     },
     stdio: ["ignore", "pipe", "inherit"],
   });
@@ -45,7 +48,7 @@ async function smoke() {
       assert.equal(r.status, 200, url);
       return r;
     }
-    for (const file of ["Trays.zip", "Trays.pkg", "Trays.json"])
+    for (const file of ["Trays.zip", "Trays.pkg", "Trays.json", "agent"])
       assert.equal((await fetch(origin + "/mac/" + file)).status, 401);
     headers.Cookie = (
       await request("/login", { username: "admin", password: "test-only" })

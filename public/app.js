@@ -423,7 +423,7 @@ function deployment() {
           "Automatic Mac deployment",
           "<p>Install once on an Apple silicon or Intel Mac running macOS 13 or later. Trays checks for assigned printers at startup and every " +
             s.interval +
-            " minutes.</p>" +
+            " minutes. Each successful sync also checks this server for agent updates. Macs running a version earlier than 1.1.0 need this installer once to enable updates.</p>" +
             '<div class="actions"><a class="button primary" href="/mac/Trays.zip">' +
             icon("download") +
             'Download Mac setup (.zip)</a><a class="button" href="/mac/Trays.pkg">Package only</a><a class="button" href="/mac/Trays.json">Configuration only</a></div>' +
@@ -698,6 +698,12 @@ function scopeDetails(c) {
     time(c.at) +
     "</small>" +
     errors +
+    (windows && c.errors.some((x) => /Trays has no installation record/i.test(x))
+      ? notice(
+          "The printer exists, but its port alone cannot confirm the destination. An older agent may have installed it without saving the address. Check a test job in CUPS. To restore verification, review cleanup rules, wait for pending jobs to finish and let the updated agent reinstall only the affected queue after you remove it.",
+          true,
+        )
+      : "") +
     c.errors
       .filter((x) => !legacy.includes(x))
       .map((x) => notice(x, true))
