@@ -31,7 +31,11 @@ async function smoke() {
         throw Error("Temporary server failed");
       }),
     ]);
-    const headers = { "Content-Type": "application/json", "X-Trays": "1" };
+    const headers = {
+      Connection: "close",
+      "Content-Type": "application/json",
+      "X-Trays": "1",
+    };
     async function request(url, body) {
       const r = await fetch(origin + url, {
         method: body ? "POST" : "GET",
