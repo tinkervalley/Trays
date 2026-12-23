@@ -492,3 +492,13 @@ output {
     font-size: 26px;
   }
 }
+dialog:has(.report) {width:min(900px,94vw)}
+.report {padding:20px 0;border-bottom:1px solid #dfe5ef;margin-bottom:18px}
+.report h3 {margin:14px 0 8px}
+.report .spread h3 {margin:0}
+.report td {white-space:normal;overflow-wrap:anywhere}
+.report td:first-child {min-width:135px}
+.report details {margin:12px 0}
+.report summary {cursor:pointer;color:#2255dc}
+.report .line small {margin-top:6px}
+.report code {display:block;user-select:all}

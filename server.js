@@ -198,20 +198,34 @@ app.post("/agent", (req, res) => {
     !old || (old.platform || "Windows") === platform,
     "Computer name already used on another platform",
   );
+  const safeIPP = (value) =>
+    typeof value === "string" &&
+    value.length < 2048 &&
+    /^ipps?:\/\/[^/@?#\s]+\/[^?#\s]*$/i.test(value)
+      ? value
+      : undefined;
   const c = {
     platform,
     host,
     scope,
     device: String(device || "").toLowerCase(),
     user: String(req.body.user || ""),
-    printers: printers.map(({ name, driver, port, description }) => ({
-      ...(mac && typeof description === "string"
-        ? { description: description.slice(0, 512) }
-        : {}),
-      name,
-      driver,
-      port,
-    })),
+    printers: printers.map(
+      ({ name, driver, port, description, observedUrl, installedUrl }) => ({
+        ...(!mac
+          ? {
+              observedUrl: safeIPP(observedUrl),
+              installedUrl: safeIPP(installedUrl),
+            }
+          : {}),
+        ...(mac && typeof description === "string"
+          ? { description: description.slice(0, 512) }
+          : {}),
+        name,
+        driver,
+        port,
+      }),
+    ),
     at: Date.now(),
     pending: (old?.pending || []).filter((k) =>
       printers.some((p) => key(p) === k),

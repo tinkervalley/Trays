@@ -193,26 +193,41 @@ const status = (c) =>
               c.assigned.some((q) => !c.verified.includes(q.url))
             ? pill("Verification pending", "warn")
             : pill("Reported", "good");
+function reportsFor(host) {
+  const all = s.reports.filter((c) => c.host === host);
+  return {
+    machine: all.find((c) => c.scope === "Computer"),
+    users: all.filter((c) => c.scope !== "Computer"),
+    all,
+  };
+}
 function computers(limit) {
   return table(
-    ["Computer", "Scope", "Verified", "Extras", "Last report", "Status"],
-    s.reports
-      .slice(0, limit)
-      .map((c, i) => [
-        btn("host:" + i, c.host) +
+    ["Computer", "Users", "Verified", "Extras", "Computer report", "Status"],
+    hosts.slice(0, limit).map((host, i) => {
+      const { machine, users, all } = reportsFor(host);
+      return [
+        btn("host:" + i, host) +
           "<small>" +
-          e(c.platform || "Windows") +
+          e(machine?.platform || "Windows") +
           "</small>",
-        e(scope(c)),
-        c.scope === "Computer"
-          ? c.assigned.filter((q) => c.verified.includes(q.url)).length +
+        machine?.platform === "macOS" ? "—" : users.length,
+        machine
+          ? machine.assigned.filter((q) => machine.verified.includes(q.url))
+              .length +
             " / " +
-            c.assigned.length
+            machine.assigned.length
           : "—",
-        c.extras.length,
-        time(c.at),
-        status(c),
-      ]),
+        all.reduce((sum, c) => sum + c.extras.length, 0),
+        machine ? time(machine.at) : "Waiting",
+        (machine ? status(machine) : pill("User only", "warn")) +
+          (users.some((c) => c.errors.length)
+            ? "<small>User issue</small>"
+            : users.some((c) => c.remove.length)
+              ? "<small>User cleanup pending</small>"
+              : ""),
+      ];
+    }),
     "No client reports yet. " + link("deployment", "Set up clients"),
   );
 }
@@ -580,7 +595,7 @@ function render() {
     dashboard,
     printers,
     computers: () =>
-      '<section class="panel"><div class="heading spread"><h2>Inventory by scope</h2><input type="search" aria-label="Filter reports" placeholder="Find a computer…"></div>' +
+      '<section class="panel"><div class="heading spread"><h2>Computer inventory</h2><input type="search" aria-label="Filter reports" placeholder="Find a computer…"></div>' +
       computers() +
       "</section>",
     extras: extraPage,
@@ -639,52 +654,153 @@ function render() {
     "</article></main>";
   icons();
 }
-function inspect(c) {
-  current = c;
+function cleanupText(c) {
+  if (s.mode === "Inventory")
+    return "Inventory only. No printers will be installed or removed.";
+  if (s.mode === "Deploy")
+    return "Deploy only. Removal is off. Choose Manual or Enforce in Settings for cleanup.";
+  if (c.blocks.length) return "Cleanup paused · " + c.blocks.join(" · ");
+  if (c.errors.length)
+    return "Last run reported errors. Cleanup requires successful verification on the next run.";
+  if (c.remove.length)
+    return (
+      "Pending removal after verification · " +
+      c.remove.map((p) => p.name).join(", ")
+    );
+  return c.extras.length && s.mode === "Manual"
+    ? "No removals requested. Review Extra printers to select old copies."
+    : "No removals pending.";
+}
+function scopeDetails(c) {
+  const computer = c.scope === "Computer",
+    windows = computer && c.platform !== "macOS";
+  const legacy = c.errors.filter((x) =>
+    /Property Managed does not exist/i.test(x),
+  );
+  const errors = legacy.length
+    ? notice(
+        "The older Windows client could not save or read the printer's installation address. The queue may already exist. Update Install-Trays.ps1 in the startup GPO and let this PC check in again.",
+        true,
+      ) +
+      "<details><summary>Technical details (" +
+      legacy.length +
+      ")</summary>" +
+      legacy.map((x) => "<p>" + e(x) + "</p>").join("") +
+      "</details>"
+    : "";
+  return (
+    '<section class="report"><div class="spread"><h3>' +
+    e(computer ? "Computer printers" : c.user || c.scope) +
+    "</h3>" +
+    status(c) +
+    "</div><small>Last report · " +
+    time(c.at) +
+    "</small>" +
+    errors +
+    c.errors
+      .filter((x) => !legacy.includes(x))
+      .map((x) => notice(x, true))
+      .join("") +
+    notice(cleanupText(c)) +
+    (computer && c.assigned.length
+      ? "<h3>Assigned IPP printers</h3>" +
+        c.assigned
+          .map((q) => {
+            const verified = c.verified.includes(q.url);
+            const p =
+              windows &&
+              c.printers.find(
+                (x) => x.name.toLowerCase() === q.name.toLowerCase(),
+              );
+            const label = verified
+              ? pill("Verified", "good")
+              : windows && !p
+                ? pill("Missing", "warn")
+                : pill("Not verified", "warn");
+            return (
+              '<div class="line"><div class="spread"><b>' +
+              e(q.name) +
+              "</b>" +
+              label +
+              "</div><small>Configured IPP address</small><code>" +
+              e(q.url) +
+              "</code>" +
+              (p
+                ? addressDetails(p) ||
+                  "<small>Windows IPP address unavailable. The queue name alone cannot confirm its destination.</small>"
+                : "") +
+              "</div>"
+            );
+          })
+          .join("")
+      : "") +
+    "<h3>Installed printers · " +
+    c.printers.length +
+    "</h3>" +
+    table(
+      ["Printer", "Driver and port", "Status"],
+      c.printers.map((p) => [
+        e(p.name) +
+          (p.description ? "<small>" + e(p.description) + "</small>" : ""),
+        e(p.driver) +
+          "<small>" +
+          e(p.port) +
+          "</small>" +
+          (windows &&
+          !c.assigned.some((q) => q.name.toLowerCase() === p.name.toLowerCase())
+            ? addressDetails(p)
+            : ""),
+        c.allowed.some((x) => x.name === p.name)
+          ? pill("Whitelisted")
+          : c.extras.some((x) => x.name === p.name)
+            ? pill("Extra", "warn")
+            : pill(windows ? "Assigned name" : "Assigned queue"),
+      ]),
+      "No printers reported.",
+    ) +
+    "<details><summary>Before last run</summary>" +
+    table(
+      ["Printer", "Port"],
+      (c.before || []).map((p) => [e(p.name), e(p.port)]),
+      "No previous inventory.",
+    ) +
+    "</details></section>"
+  );
+}
+function addressDetails(p) {
+  const url = p.observedUrl || (/^ipps?:\/\//i.test(p.port) ? p.port : "");
+  return (
+    (url
+      ? "<small>Reported by Windows</small><code>" + e(url) + "</code>"
+      : "") +
+    (p.installedUrl
+      ? "<small>Recorded by Trays at installation</small><code>" +
+        e(p.installedUrl) +
+        "</code>"
+      : "")
+  );
+}
+function inspect(host) {
+  const { machine, users } = reportsFor(host);
+  current = machine || users[0];
   show(
-    c.host + " · " + scope(c),
-    "<p>" +
-      status(c) +
-      " · " +
-      time(c.at) +
-      "</p>" +
-      c.errors.map((x) => notice(x, true)).join("") +
-      (c.blocks.length
-        ? notice("Cleanup paused · " + c.blocks.join(" · "))
-        : "") +
-      "<details><summary>Before last run</summary>" +
-      table(
-        ["Printer", "Port"],
-        (c.before || []).map((p) => [e(p.name), e(p.port)]),
-        "No previous inventory.",
-      ) +
-      "</details><h3>Next deployment</h3><p>" +
-      e(c.desired.map((q) => q.name).join(", ") || "No installations") +
-      " · " +
-      c.remove.length +
-      " removals</p>" +
-      table(
-        ["Printer", "Driver / port", "Classification"],
-        c.printers.map((p) => [
-          e(p.name) +
-            (p.description ? "<small>" + e(p.description) + "</small>" : ""),
-          e(p.driver) + "<small>" + e(p.port) + "</small>",
-          c.allowed.some((x) => x.name === p.name)
-            ? pill("Whitelisted")
-            : c.extras.some((x) => x.name === p.name)
-              ? pill("Extra", "warn")
-              : pill(
-                  c.platform === "macOS" ? "Assigned queue" : "Assigned name",
-                ),
-        ]),
-        "No printers reported.",
-      ) +
+    host,
+    (machine
+      ? scopeDetails(machine)
+      : notice("No computer inventory yet. Waiting for the SYSTEM task.")) +
+      (users.length
+        ? "<h2>User connections</h2>" + users.map(scopeDetails).join("")
+        : machine?.platform === "macOS"
+          ? ""
+          : notice(
+              "No user report yet. The Windows user task runs at sign-in.",
+            )) +
       form(
         "primary",
         input(
           "upn",
           "Primary Microsoft 365 user (UPN)",
-          s.primary[c.host] || "",
+          s.primary[host] || "",
         ) +
           "<small>Queues assigned to this user install for everyone on this computer.</small>",
         "Save primary user",
@@ -746,7 +862,7 @@ document.addEventListener("click", async (ev) => {
         dialog.close();
         break;
       case "host":
-        inspect(s.reports[i]);
+        inspect(hosts[i]);
         break;
       case "queue": {
         current = s.queues[i];

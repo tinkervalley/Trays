@@ -15,11 +15,57 @@ $report = @{
     scope=$(if ($machine) {'Computer'} else {$identity.User.Value})
     errors=@(); actions=@(); verified=@()
 }
+# Managed is optional until the first successful installation. Read the key
+# as a whole because Get-ItemPropertyValue can throw for a missing value.
+$store = 'HKLM:\SOFTWARE\Trays'
+$records = @()
+if (Test-Path -LiteralPath $store) {
+    $raw = (Get-ItemProperty -LiteralPath $store).Managed
+    if ($raw) { $records = @($raw | ConvertFrom-Json | ForEach-Object { $_ }) }
+}
+$observed = @{}
+function Get-IppAddress($printer) {
+    if ($printer.DriverName -ne 'Microsoft IPP Class Driver') { return }
+    $port = [string]$printer.PortName
+    if ($observed.ContainsKey($port)) { return $observed[$port] }
+    $values = @($port, $printer.IppURL)
+    if ($port -notmatch '^ipps?://') {
+        try {
+            $info = Get-PrinterPort -Name ([WildcardPattern]::Escape($port)) -ErrorAction Stop | Where-Object { $_.Name -eq $port }
+            $values += @($info.IppURL, $info.DeviceURI, $info.PrinterHostAddress)
+        } catch { } # Optional port metadata varies across Windows builds.
+        try {
+            $values += @(Get-PrinterProperty -PrinterName $printer.Name -ErrorAction Stop | Where-Object {
+                $_.PropertyName -match '(^|[.:])((Ipp|Device|Printer)(Url|Uri)|printer-uri-supported)$'
+            } | ForEach-Object { $_.Value })
+        } catch { }
+    }
+    foreach ($value in $values) {
+        if ($value -is [string] -and $value -match '^ipps?://[^/@?#\s]+/[^?#\s]*$') {
+            $observed[$port] = $value
+            return $value
+        }
+    }
+    $observed[$port] = $null
+}
+function Get-Receipt($printer) {
+    if ($printer.DriverName -ne 'Microsoft IPP Class Driver' -or !$printer.PortName) { return }
+    $match = @($records | Where-Object { $_.name -eq $printer.Name -and $_.port -eq $printer.PortName })
+    if ($match.Count -eq 1) { return $match[0].url }
+}
+function Test-Queue($printer,$q) {
+    if (!$printer -or $printer.DriverName -ne 'Microsoft IPP Class Driver') { return $false }
+    $url = Get-IppAddress $printer
+    if (!$url) { $url = Get-Receipt $printer }
+    if (!$url) { return $false }
+    return (($url -creplace '^(ipps?://[^/]+):631/', '$1/') -ceq ($q.url -creplace '^(ipps?://[^/]+):631/', '$1/'))
+}
 function Read-Inventory {
     Get-Printer | Where-Object {
         ($machine -and $_.Type -eq 'Local') -or (!$machine -and $_.Type -eq 'Connection')
     } | ForEach-Object {
-        @{name=[string]$_.Name; port=[string]$_.PortName; driver=[string]$_.DriverName}
+        @{name=[string]$_.Name; port=[string]$_.PortName; driver=[string]$_.DriverName
+          observedUrl=(Get-IppAddress $_); installedUrl=(Get-Receipt $_)}
     }
 }
 function Send-Inventory($phase) {
@@ -33,17 +79,6 @@ $report.revision = $plan.revision
 function Find-Queue($name) {
     Get-Printer | Where-Object { $_.Name -eq $name -and $_.Type -eq 'Local' } | Select-Object -First 1
 }
-function Test-Queue($printer,$q) {
-    $store = 'HKLM:\SOFTWARE\Trays'
-    if (!$printer -or $printer.DriverName -ne 'Microsoft IPP Class Driver') { return $false }
-    if ($printer.PortName -eq $q.url) { return $true }
-    $record = Get-ItemPropertyValue -Path $store -Name Managed -ErrorAction SilentlyContinue
-    if (!$record) { return $false }
-    $match = @($record | ConvertFrom-Json | ForEach-Object { $_ } | Where-Object {
-        $_.name -eq $q.name -and $_.url -ceq $q.url -and $_.port -eq $printer.PortName
-    })
-    return ($match.Count -eq 1)
-}
 foreach ($q in $plan.desired) {
     try {
         $p = Find-Queue $q.name
@@ -51,13 +86,19 @@ foreach ($q in $plan.desired) {
             Add-Printer -Name $q.name -IppURL $q.url
             $p = Find-Queue $q.name
             if (!$p -or $p.DriverName -ne 'Microsoft IPP Class Driver') { throw 'Windows did not confirm the requested IPP queue.' }
-            $record = Get-ItemPropertyValue -Path $registry -Name Managed -ErrorAction SilentlyContinue
-            $entries = @($record | Where-Object { $_ } | ConvertFrom-Json | ForEach-Object { $_ } | Where-Object { $_.name -ne $q.name })
-            $entries += @{name=$q.name; url=$q.url; port=$p.PortName}
+            if (!$p.PortName) { throw 'Waiting for Windows to assign a port.' }
+            $entries = @($records | Where-Object { $_.name -ne $q.name })
+            $entries += @{name=$q.name; url=$q.url; port=[string]$p.PortName}
             Set-ItemProperty -Path $registry -Name Managed -Value (ConvertTo-Json -InputObject $entries -Compress)
+            $records = $entries
             $report.actions += "Installed $($q.name)"
         }
-        if (!(Test-Queue $p $q)) { throw 'Name in use. Check the existing IPP port and driver. Queue preserved.' }
+        if (!(Test-Queue $p $q)) {
+            if ($p.DriverName -ne 'Microsoft IPP Class Driver') { throw "Different driver on port '$($p.PortName)'. Queue preserved." }
+            if (Get-IppAddress $p) { throw 'Windows reports a different IPP address. Queue preserved.' }
+            if (Get-Receipt $p) { throw 'The saved installation address differs from the assignment. Queue preserved.' }
+            throw "Windows did not expose the IPP address for port '$($p.PortName)' and Trays has no installation record. Verify this queue before replacing it."
+        }
         $report.verified += $q.url
     } catch { $report.errors += "$($q.name) - $($_.Exception.Message)" }
 }
