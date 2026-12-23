@@ -43,8 +43,8 @@ async function test() {
       { stdio: "inherit" },
     );
   } finally {
-    child.kill();
-    fs.rmSync(temp, { recursive: true, force: true });
+    if (child.exitCode === null) { const exited = once(child, "exit"); child.kill(); await exited; }
+    fs.rmSync(temp, { recursive: true, force: true, maxRetries: 5 });
   }
 }
 test().catch((error) => {

@@ -6,41 +6,42 @@ $env:ProgramFiles = Split-Path $Installer
 function Register-ScheduledTask {
     param($TaskName,$Principal,$Action,$Trigger,$Settings,[switch]$Force)
     if ($Trigger.Count -ne 2 -or !$Principal -or !$Action -or !$Settings) { throw 'Invalid task' }
-    $script:count++
+    $global:trayscount++
 }
 function Start-ScheduledTask {}
-$script:count=0
+$global:trayscount=0
 
 $target=Join-Path $env:ProgramFiles 'Trays\Sync.ps1'
 function Invoke-RestMethod {
     param($Uri,$Headers,$Method,$Body,$ContentType,$TimeoutSec,$MaximumRedirection)
-    if ($script:mode -eq 'offline') { throw 'Offline' }
-    if ($script:mode -eq 'replay') { return $script:first }
+    if ($global:traysmode -eq 'offline') { throw 'Offline' }
+    if ($global:traysmode -eq 'replay') { return $global:traysfirst }
     $reply=Microsoft.PowerShell.Utility\Invoke-RestMethod @PSBoundParameters
-    if ($script:mode -eq 'tamper') { $reply.script='YWJj' }
-    $script:last=$reply
+    if ($global:traysmode -eq 'tamper') { $reply.script='YWJj' }
+    $global:trayslast=$reply
     return $reply
 }
-$script:mode='offline'
+$global:traysmode='offline'
 $failed=$false
 try { & $Installer } catch { $failed=$true }
-if (!$failed -or $script:count -or (Test-Path $target)) { throw 'Offline first install must fail closed' }
-$script:mode='online'
+Write-Host "Offline test failed=$failed tasks=$global:trayscount file=$(Test-Path $target)"
+if (!$failed -or $global:trayscount -or (Test-Path $target)) { throw 'Offline first install must fail closed' }
+$global:traysmode='online'
 & $Installer
-$script:first=$script:last
-if ($script:count -ne 2 -or !(Test-Path $target)) { throw 'Expected agent and both tasks' }
+$global:traysfirst=$global:trayslast
+if ($global:trayscount -ne 2 -or !(Test-Path $target)) { throw 'Expected agent and both tasks' }
 $original=Get-Content $target -Raw
 if (!$original.Contains('http://127.0.0.1:18765/agent')) { throw 'Agent URL missing' }
 & $Installer
-if ($script:last.script -or (Test-Path "$target.previous")) { throw 'Unchanged agent downloaded again' }
+if ($global:trayslast.script -or (Test-Path "$target.previous")) { throw 'Unchanged agent downloaded again' }
 $old='# Earlier version'
 [IO.File]::WriteAllText($target,$old)
 foreach ($modeName in 'tamper','offline','replay') {
-    $script:mode=$modeName
+    $global:traysmode=$modeName
     & $Installer
     if ((Get-Content $target -Raw) -ne $old) { throw "Existing agent replaced during $modeName" }
 }
-$script:mode='online'
+$global:traysmode='online'
 & $Installer
 if ((Get-Content $target -Raw) -ne $original -or (Get-Content "$target.previous" -Raw) -ne $old) { throw 'Upgrade failed' }
 Write-Host 'Windows bootstrap integration passed'
