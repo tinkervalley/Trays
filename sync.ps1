@@ -70,12 +70,31 @@ function Read-Inventory {
 }
 function Send-Inventory($phase) {
     $report.phase = $phase
-    $report.printers = @(Read-Inventory)
+    try { $report.printers = @(Read-Inventory) }
+    catch {
+        if (!$machine) { throw }
+        $report.inventoryFailed = $true
+        $report.printers = @()
+        if ($phase -eq 'before') { $report.errors += "Cannot read printer inventory: $($_.Exception.Message)" }
+        else { $report.errors += "Cannot refresh printer inventory: $($_.Exception.Message)" }
+    }
     $json = $report | ConvertTo-Json -Depth 6 -Compress
     if ($phase -eq 'before') { $script:requestBytes = [Text.Encoding]::UTF8.GetBytes($json) }
     Invoke-RestMethod -Method Post -Uri 'TRAYS_ORIGIN/agent' -MaximumRedirection 0 -Headers @{Authorization='Bearer TRAYS_TOKEN'} -Body ([Text.Encoding]::UTF8.GetBytes($json)) -ContentType 'application/json' -TimeoutSec 45
 }
-if ($machine) { $report.repairNonce = [guid]::NewGuid().ToString('N') }
+function Test-IppDriver {
+    $report.spooler = [string](Get-Service -Name Spooler -ErrorAction Stop).Status
+    if ($report.spooler -ne 'Running') { throw "Print Spooler is $($report.spooler)." }
+    # Enumerate so an access or spooler failure is never mistaken for a missing driver.
+    $found = @(Get-PrinterDriver -ErrorAction Stop | Where-Object { $_.Name -eq 'Microsoft IPP Class Driver' })
+    if ($found.Count) { $report.ippDriver = 'Registered'; return $true }
+    $report.ippDriver = 'Missing'
+    return $false
+}
+if ($machine) {
+    $report.repairNonce = [guid]::NewGuid().ToString('N')
+    $report.driverCheck = 1
+}
 $plan = Send-Inventory 'before'
 $repairs = @()
 if ($machine -and $plan.repair) {
@@ -94,6 +113,32 @@ if ($machine -and $plan.repair) {
     finally { $sha.Dispose(); $rsa.Dispose() }
 }
 $report.revision = $plan.revision
+if ($machine) {
+    $manual = @($repairs | Where-Object { $_.driverOnly -eq $true }).Count -gt 0
+    $report.ippDriver = 'Unknown'
+    $report.spooler = 'Unknown'
+    try {
+        if ($manual) { $report.driverResult = 'Failed' }
+        if (Test-IppDriver) {
+            if ($manual) {
+                $report.driverResult = 'Already registered'
+                $report.actions += 'Microsoft IPP Class Driver already registered.'
+            }
+        } elseif ($manual -or ($plan.desired.Count -and !$report.inventoryFailed)) {
+            $report.driverResult = 'Failed'
+            Add-PrinterDriver -Name 'Microsoft IPP Class Driver' -ErrorAction Stop
+            if (!(Test-IppDriver)) { throw 'Windows did not register the driver.' }
+            $report.driverResult = 'Registered'
+            $report.actions += 'Registered Microsoft IPP Class Driver.'
+        }
+    } catch {
+        $report.errors += "Microsoft IPP Class Driver check or repair failed. Printer changes paused. $($_.Exception.Message)"
+    }
+    if ($report.inventoryFailed -or $report.ippDriver -ne 'Registered' -or $report.errors.Count) {
+        $plan.desired = @()
+        $plan.remove = @()
+    }
+}
 function Find-Queue($name) {
     Get-Printer | Where-Object { $_.Name -eq $name -and $_.Type -eq 'Local' } | Select-Object -First 1
 }
@@ -138,6 +183,9 @@ foreach ($q in $plan.desired) {
 }
 # A report from the server alone never authorizes removing user connections.
 if (!$machine -and $plan.remove.Count) {
+    try {
+        if (!(Test-IppDriver)) { throw 'Microsoft IPP Class Driver missing.' }
+    } catch { $report.errors += "User cleanup paused. $($_.Exception.Message)" }
     if (!$plan.assigned.Count) { $report.errors += 'No replacement assigned.' }
     foreach ($q in $plan.assigned) {
         if (!(Test-Queue (Find-Queue $q.name) $q)) {

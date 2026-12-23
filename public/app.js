@@ -716,6 +716,33 @@ function cleanupText(c) {
     ? "No removals requested. Review Extra printers to select old copies."
     : "No removals pending.";
 }
+function driverPanel(c) {
+  const h = c.driverHealth,
+    last = c.lastDriverRepair;
+  return (
+    '<div class="line"><div class="spread"><b>Microsoft IPP Class Driver</b>' +
+    pill(
+      h?.driver || "Not reported",
+      h?.driver === "Registered" ? "good" : "warn",
+    ) +
+    "</div><small>Print Spooler · " +
+    e(h?.spooler || "Not reported") +
+    (h ? " · Checked " + time(h.at) : "") +
+    "</small><small>Last repair · " +
+    (last ? e(last.result) + " · " + time(last.at) : "No result yet") +
+    "</small>" +
+    (c.driverPending
+      ? notice(
+          "Queued for the next updated SYSTEM sync outside Inventory mode.",
+        ) + btn("cancelDriver", "Cancel driver repair")
+      : s.mode === "Inventory"
+        ? "<small>Inventory mode is read-only.</small>"
+        : '<div class="actions">' +
+          btn("driverRepair", "Repair IPP driver on next sync", "", "wrench") +
+          "</div>") +
+    "</div>"
+  );
+}
 function scopeDetails(c) {
   const computer = c.scope === "Computer",
     windows = computer && c.platform !== "macOS";
@@ -741,6 +768,7 @@ function scopeDetails(c) {
     "</div><small>Last report · " +
     time(c.at) +
     "</small>" +
+    (windows ? driverPanel(c) : "") +
     errors +
     (c.repairs?.length
       ? notice("Reinstall pending: " + c.repairs.map((r) => r.name).join(", "))
@@ -959,6 +987,21 @@ document.addEventListener("click", async (ev) => {
         );
         break;
       }
+      case "driverRepair":
+      case "cancelDriver":
+        if (
+          a === "cancelDriver" ||
+          confirm(
+            "Check the Microsoft IPP Class Driver on " +
+              current.host +
+              " and register it if missing? This will not replace an existing driver or restart the spooler.",
+          )
+        )
+          await change("driverRepair", {
+            host: current.host,
+            cancel: a === "cancelDriver",
+          });
+        break;
       case "reviewReinstalls":
         show(
           "Reinstall unverified printers?",

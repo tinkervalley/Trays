@@ -300,6 +300,29 @@ app.post("/agent", (req, res) => {
     verified: list(verified),
     revision,
   };
+  const windowsMachine = !mac && scope === "Computer";
+  if (windowsMachine) {
+    c.driverPending = old?.driverPending || false;
+    c.lastDriverRepair = old?.lastDriverRepair;
+    c.driverHealth = old?.driverHealth;
+    if (req.body.driverCheck === 1 && phase === "after") {
+      const { ippDriver, spooler, driverResult } = req.body;
+      c.driverHealth = {
+        at: c.at,
+        driver: ["Registered", "Missing"].includes(ippDriver)
+          ? ippDriver
+          : "Unknown",
+        spooler: typeof spooler === "string" ? spooler.slice(0, 40) : "Unknown",
+      };
+      if (["Failed", "Registered", "Already registered"].includes(driverResult))
+        c.lastDriverRepair = { at: c.at, result: driverResult };
+    }
+    if (req.body.inventoryFailed === true) {
+      c.printers = old?.printers || [];
+      c.pending = old?.pending || [];
+      c.verified = [];
+    }
+  }
   if (phase === "before") c.before = c.printers;
   else c.before = old?.before || [];
   if (old) s.reports.splice(s.reports.indexOf(old), 1);
@@ -312,11 +335,20 @@ app.post("/agent", (req, res) => {
     phase === "before" &&
     typeof req.body.repairNonce === "string" &&
     /^[a-f0-9]{32}$/.test(req.body.repairNonce) &&
-    c.repairs.length
+    (c.repairs.length || c.driverPending)
   ) {
     const previous = c.repairs.length;
-    const batch = takeRepairs(s, c, result);
-    if (!c.repairs.length)
+    const driverOnly =
+      c.driverPending && req.body.driverCheck === 1 && s.mode !== "Inventory";
+    const batch = driverOnly
+      ? [{ driverOnly: true }]
+      : c.driverPending || req.body.inventoryFailed === true
+        ? []
+        : takeRepairs(s, c, result);
+    if (driverOnly) {
+      c.driverPending = false;
+      dispatch = host + " · IPP driver check and repair sent";
+    } else if (previous && !c.repairs.length)
       dispatch =
         host +
         " · Reinstalls sent: " +
@@ -690,6 +722,25 @@ app.post("/change", async (req, res) => {
       s.rules = s.rules.filter((x) => x.id !== b.id);
       message = "Whitelist rule removed";
       break;
+    case "driverRepair": {
+      const c = s.reports.find(
+        (r) =>
+          r.host === b.host && r.scope === "Computer" && r.platform !== "macOS",
+      );
+      need(c, "Select a Windows computer.");
+      need(
+        b.cancel === true || s.mode !== "Inventory",
+        "Inventory mode is read-only.",
+      );
+      c.driverPending = b.cancel !== true;
+      save(
+        c.host +
+          (c.driverPending
+            ? " · IPP driver repair queued"
+            : " · IPP driver repair canceled"),
+      );
+      return res.json({});
+    }
     case "reinstall": {
       const rows = repairBatch(s);
       need(

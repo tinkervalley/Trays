@@ -4,6 +4,15 @@ function Get-CimInstance { @{LastBootUpTime=(Get-Date)} }
 function dsregcmd { ' DeviceId : abc' }
 function Get-ItemProperty { $script:reg }
 function Get-ItemPropertyValue { throw 'Property Managed does not exist' }
+function Get-Service { @{Status=$script:serviceStatus} }
+$script:serviceStatus='Running'
+function Get-PrinterDriver { if (!$script:missing) { @{Name='Microsoft IPP Class Driver'} } }
+function Add-PrinterDriver {
+    param($Name)
+    if ($Name -ne 'Microsoft IPP Class Driver') { throw 'Unexpected driver' }
+    $script:attempts++
+    if (!$script:failRegistration) { $script:missing=$false }
+}
 function Get-PrinterProperty {}
 function Get-PrinterPort {}
 $script:reg=@{}
@@ -19,6 +28,10 @@ function Invoke-RestMethod {
         $response = @{desired=@(@{name='Office';url='ipp://trays:631/printers/demo'});revision=1;interval=30;remove=@(@{name='Old';driver='Legacy';port='USB'})}
         if ($script:issue) {
             $encoded = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes('[{"name":"Office","url":"ipp://trays:631/printers/demo","port":"IPP-opaque","driver":"Microsoft IPP Class Driver"}]'))
+            if ($script:issue -eq 'driver') {
+                $response.desired=@()
+                $encoded=[Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes('[{"driverOnly":true}]'))
+            }
             $digest = [Convert]::ToBase64String([Security.Cryptography.SHA256]::Create().ComputeHash($Body))
             $bytes = [Text.Encoding]::ASCII.GetBytes("Trays-Repair-v1:${digest}:$encoded")
             $sig = $script:signer.SignData($bytes,[Security.Cryptography.HashAlgorithmName]::SHA256,[Security.Cryptography.RSASignaturePadding]::Pkcs1)
@@ -81,4 +94,23 @@ if ($script:removed) { throw 'Changed port removed' }
 $script:inventory[0].PortName='IPP-opaque'
 & $run -Scope Computer
 if ($script:removed -ne 'Office' -or !$script:reg.Managed -or $script:result.errors.Count -or $script:result.verified.Count -ne 1) { throw "Repair failed: $($script:result.errors)" }
+$script:reg=@{}
+$script:removed=$null
+$script:missing=$true
+$script:failRegistration=$true
+$script:attempts=0
+& $run -Scope Computer
+if ($script:removed -or $script:result.driverResult -ne 'Failed' -or !$script:result.errors.Count -or $script:attempts -ne 1) { throw 'Failed registration did not protect the queue' }
+$script:failRegistration=$false
+& $run -Scope Computer
+if ($script:result.driverResult -ne 'Registered' -or !$script:result.verified.Count -or $script:attempts -ne 2) { throw 'Automatic repair failed' }
+$script:issue='driver'
+$script:missing=$true
+& $run -Scope Computer
+if ($script:result.driverResult -ne 'Registered' -or $script:attempts -ne 3) { throw 'Manual repair failed' }
+& $run -Scope Computer
+if ($script:result.driverResult -ne 'Already registered' -or $script:attempts -ne 3) { throw 'Healthy driver modified' }
+$script:serviceStatus='Stopped'
+& $run -Scope Computer
+if (!$script:result.errors.Count -or $script:result.spooler -ne 'Stopped' -or $script:attempts -ne 3) { throw 'Stopped spooler not protected' }
 $script:signer.Dispose()
