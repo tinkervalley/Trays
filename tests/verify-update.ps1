@@ -2,17 +2,18 @@ param([string]$Installer)
 $ErrorActionPreference='Stop'
 if (!$env:RUNNER_TEMP) { throw 'Run in CI only' }
 $env:ProgramFiles = Split-Path $Installer
+Import-Module ScheduledTasks
 # Validate the installer against the actual scheduler parameter sets without registering tasks.
-function Register-ScheduledTask {
+function global:Register-ScheduledTask {
     param($TaskName,$Principal,$Action,$Trigger,$Settings,[switch]$Force)
     if ($Trigger.Count -ne 2 -or !$Principal -or !$Action -or !$Settings) { throw 'Invalid task' }
     $global:trayscount++
 }
-function Start-ScheduledTask {}
+function global:Start-ScheduledTask {}
 $global:trayscount=0
 
 $target=Join-Path $env:ProgramFiles 'Trays\Sync.ps1'
-function Invoke-RestMethod {
+function global:Invoke-RestMethod {
     param($Uri,$Headers,$Method,$Body,$ContentType,$TimeoutSec,$MaximumRedirection)
     if ($global:traysmode -eq 'offline') { throw 'Offline' }
     if ($global:traysmode -eq 'replay') { return $global:traysfirst }
@@ -29,7 +30,7 @@ if (!$failed -or $global:trayscount -or (Test-Path $target)) { throw 'Offline fi
 $global:traysmode='online'
 & $Installer
 $global:traysfirst=$global:trayslast
-if ($global:trayscount -ne 2 -or !(Test-Path $target)) { throw 'Expected agent and both tasks' }
+if ($global:trayscount -ne 2 -or !(Test-Path $target)) { throw "Expected agent and both tasks, got $global:trayscount tasks, file=$(Test-Path $target)" }
 $original=Get-Content $target -Raw
 if (!$original.Contains('http://127.0.0.1:18765/agent')) { throw 'Agent URL missing' }
 & $Installer
