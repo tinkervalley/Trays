@@ -116,6 +116,7 @@ $device = (Read-TraysTool 'dsregcmd.exe' '/status' | Select-String '^\s*DeviceId
 $id = if ($device) { $device.Matches[0].Groups[1].Value } else { '' }
 $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
 $report = @{
+    agentVersion='TRAYS_AGENT_VERSION'
     host=$env:COMPUTERNAME; device=$id; user=$identity.Name
     scope=$(if ($machine) {'Computer'} else {$identity.User.Value})
     errors=@(); actions=@(); verified=@()

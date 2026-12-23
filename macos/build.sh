@@ -19,7 +19,7 @@ codesign --force --sign "${APP_IDENTITY:--}" --options runtime "$bin"
 codesign --verify --all-architectures "$bin"
 set --
 if [ -n "${INSTALLER_IDENTITY:-}" ]; then set -- --sign "$INSTALLER_IDENTITY"; fi
-pkgbuild --nopayload --identifier com.tinkervalley.trays --version 1.1.0 --scripts "$work/scripts" "$@" "$work/Trays.pkg"
+pkgbuild --nopayload --identifier com.tinkervalley.trays --version "$(cat VERSION)" --scripts "$work/scripts" "$@" "$work/Trays.pkg"
 pkgutil --expand-full "$work/Trays.pkg" "$work/expanded"
 cmp "$bin" "$work/expanded/Scripts/trays-agent"
 cp "$work/Trays.pkg" Trays.pkg

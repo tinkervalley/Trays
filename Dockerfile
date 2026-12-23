@@ -19,7 +19,7 @@ WORKDIR /app
 COPY package*.json ./
 RUN npm ci --omit=dev
 COPY public public
-COPY macos/Trays.pkg macos/Trays.pkg
+COPY macos/Trays.pkg macos/VERSION macos/
 COPY --from=mac-agent /trays-agent macos/trays-agent
 COPY integrations.js server.js policy.js bootstrap.ps1 sync.ps1 windows-update.ps1 ./
 EXPOSE 632 631 5353/udp

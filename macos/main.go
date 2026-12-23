@@ -5,6 +5,7 @@ import (
 	"crypto/ed25519"
 	"crypto/rand"
 	"crypto/sha256"
+	_ "embed"
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
@@ -22,6 +23,9 @@ import (
 
 const root = "/Library/Application Support/Trays/"
 
+//go:embed VERSION
+var version string
+
 type Config struct{ Server, Token, PublicKey string }
 type Queue struct{ Name, URL string }
 type Plan struct {
@@ -33,16 +37,17 @@ type Plan struct {
 	Nonce              string
 }
 type Report struct {
-	Host     string    `json:"host"`
-	Platform string    `json:"platform"`
-	Scope    string    `json:"scope"`
-	Phase    string    `json:"phase"`
-	Nonce    string    `json:"nonce"`
-	Revision int       `json:"revision"`
-	Printers []Printer `json:"printers"`
-	Verified []string  `json:"verified"`
-	Actions  []string  `json:"actions"`
-	Errors   []string  `json:"errors"`
+	AgentVersion string    `json:"agentVersion"`
+	Host         string    `json:"host"`
+	Platform     string    `json:"platform"`
+	Scope        string    `json:"scope"`
+	Phase        string    `json:"phase"`
+	Nonce        string    `json:"nonce"`
+	Revision     int       `json:"revision"`
+	Printers     []Printer `json:"printers"`
+	Verified     []string  `json:"verified"`
+	Actions      []string  `json:"actions"`
+	Errors       []string  `json:"errors"`
 }
 type spooler interface {
 	inventory() ([]Printer, error)
@@ -78,6 +83,7 @@ func send(c Config, r Report) (Plan, error) {
 	if _, err := rand.Read(nonce); err != nil {
 		return plan, err
 	}
+	r.AgentVersion = strings.TrimSpace(version)
 	r.Nonce = hex.EncodeToString(nonce)
 	body, err := json.Marshal(r)
 	if err != nil {

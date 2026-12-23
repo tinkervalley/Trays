@@ -92,6 +92,7 @@ async function smoke() {
     const state = await (await request("/state")).json();
     const c = state.reports[0];
     assert.equal(c.platform, "macOS");
+    assert.equal(c.agentVersion, state.agentVersions.macOS);
     assert.equal(c.verified.length, 1);
     assert.equal(c.extras.length, 1);
     assert(
@@ -133,6 +134,7 @@ async function smoke() {
               (r) =>
                 r.host === host &&
                 r.platform === "macOS" &&
+                r.agentVersion === current.agentVersions.macOS &&
                 r.revision === current.revision,
             )
           ) {

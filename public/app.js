@@ -180,10 +180,11 @@ function show(title, body) {
   icons();
 }
 const scope = (c) => (c.scope === "Computer" ? "Computer" : c.user);
+const overdue = (c) => Date.now() - c.at >= 7 * 24 * 60 * 60 * 1000;
 const status = (c) =>
   c.errors.length
     ? pill("Needs attention", "bad")
-    : Date.now() - c.at > s.interval * 120000
+    : overdue(c)
       ? pill("Overdue", "warn")
       : c.remove.length
         ? pill("Cleanup pending", "warn")
@@ -217,9 +218,35 @@ function computerUsers(host, users) {
     "</div>"
   );
 }
+function agentLabel(c) {
+  if (!c || c.agentVersion === undefined) return "Not reported";
+  const expected = s.agentVersions[c.platform || "Windows"];
+  const version = c.agentVersion;
+  const label = !version
+    ? "Legacy"
+    : version === expected
+      ? "Current"
+      : "Update available";
+  return (
+    (version ? e(version) + "<br>" : "") +
+    '<span title="Server version · ' +
+    e(expected) +
+    '">' +
+    pill(label, label === "Current" ? "good" : "warn") +
+    "</span>"
+  );
+}
 function computers(limit) {
   return table(
-    ["Computer", "Users", "Verified", "Extras", "Computer report", "Status"],
+    [
+      "Computer",
+      "Users",
+      "Agent version",
+      "Verified",
+      "Extras",
+      "Computer report",
+      "Status",
+    ],
     hosts.slice(0, limit).map((host, i) => {
       const { machine, users, all } = reportsFor(host);
       return [
@@ -228,6 +255,7 @@ function computers(limit) {
           e(machine?.platform || "Windows") +
           "</small>",
         computerUsers(host, users),
+        agentLabel(machine),
         machine
           ? machine.assigned.filter((q) => machine.verified.includes(q.url))
               .length +
@@ -272,9 +300,7 @@ function dashboard() {
     ["settings", "Switch from inventory to deployment", s.mode !== "Inventory"],
   ];
   const computersOnly = s.reports.filter((c) => c.scope === "Computer"),
-    ok = computersOnly.filter(
-      (c) => !c.errors.length && Date.now() - c.at < s.interval * 120000,
-    );
+    ok = computersOnly.filter((c) => !c.errors.length && !overdue(c));
   return (
     '<div class="metrics">' +
     ["computers", "printers", "extras", "whitelist"]
@@ -296,7 +322,7 @@ function dashboard() {
     card(
       hosts.length ? "Computer check-ins" : "Set up Trays",
       hosts.length
-        ? "<p>Recent reports without errors</p><h1>" +
+        ? "<p>Reports without errors in the last 7 days</p><h1>" +
             ok.length +
             " / " +
             computersOnly.length +
@@ -768,6 +794,16 @@ function scopeDetails(c) {
     "</div><small>Last report · " +
     time(c.at) +
     "</small>" +
+    (computer
+      ? "<small>Agent · " +
+        e(
+          c.agentVersion ||
+            (c.agentVersion === null ? "Legacy" : "Not reported"),
+        ) +
+        " · Server version · " +
+        e(s.agentVersions[c.platform || "Windows"]) +
+        "</small>"
+      : "") +
     (windows ? driverPanel(c) : "") +
     errors +
     (c.repairs?.length

@@ -175,15 +175,29 @@ const publicXml =
   "</Exponent></RSAKeyValue>";
 // Both PowerShell entry points ship with the same verifier, including offline installs.
 const updateFunctions = fs.readFileSync("windows-update.ps1", "utf8");
-function windowsScript(path) {
+function windowsSourceFor(path) {
   return fs
     .readFileSync(path, "utf8")
-    .replace("# TRAYS_UPDATE_FUNCTIONS", () => updateFunctions)
+    .replace("# TRAYS_UPDATE_FUNCTIONS", () => updateFunctions);
+}
+function windowsScript(source) {
+  return source
     .replaceAll("TRAYS_ORIGIN", () => origin)
     .replaceAll("TRAYS_TOKEN", () => s.agent)
     .replaceAll("TRAYS_PUBLIC_KEY", () => publicXml);
 }
-const windowsClient = Buffer.from(windowsScript("sync.ps1"));
+// Derive the build ID from source before enrollment secrets are substituted.
+const windowsSource = windowsSourceFor("sync.ps1");
+const agentVersions = {
+  Windows: hash(windowsSource).toString("hex").slice(0, 10),
+  macOS: fs.readFileSync("macos/VERSION", "utf8").trim(),
+};
+const windowsClient = Buffer.from(
+  windowsScript(windowsSource).replace(
+    "TRAYS_AGENT_VERSION",
+    agentVersions.Windows,
+  ),
+);
 const digest = hash(windowsClient).toString("base64");
 app.post("/windows/agent", (req, res) => {
   if (!check(req.headers.authorization, "Bearer " + s.agent))
@@ -274,6 +288,11 @@ app.post("/agent", (req, res) => {
       : undefined;
   const c = {
     platform,
+    agentVersion:
+      typeof req.body.agentVersion === "string" &&
+      /^[a-zA-Z0-9.+_-]{1,64}$/.test(req.body.agentVersion)
+        ? req.body.agentVersion
+        : null,
     host,
     scope,
     device: String(device || "").toLowerCase(),
@@ -455,6 +474,7 @@ app.get("/state", (_, res) => {
   res.json({
     ...view,
     origin,
+    agentVersions,
     repairBatch: repairBatch(s),
     configured: !!secret,
     groups: groups.map((g) => ({
@@ -488,7 +508,9 @@ app.get("/mac/Trays.zip", (_, res) => {
   zip.end();
 });
 app.get("/install", (req, res) => {
-  res.attachment("Install-Trays.ps1").send(windowsScript("bootstrap.ps1"));
+  res
+    .attachment("Install-Trays.ps1")
+    .send(windowsScript(windowsSourceFor("bootstrap.ps1")));
 });
 let syncing;
 async function sync() {

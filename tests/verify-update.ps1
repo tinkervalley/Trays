@@ -33,6 +33,7 @@ $global:traysfirst=$global:trayslast
 if ($global:trayscount -ne 2 -or !(Test-Path $target)) { throw "Expected agent and both tasks, got $global:trayscount tasks, file=$(Test-Path $target)" }
 $original=Get-Content $target -Raw
 if (!$original.Contains('http://127.0.0.1:18765/agent')) { throw 'Agent URL missing' }
+if ($original -notmatch "agentVersion='[0-9a-f]{10}'") { throw 'Agent build version missing' }
 & $Installer
 if ($global:trayslast.script -or (Test-Path "$target.previous")) { throw 'Unchanged agent downloaded again' }
 $old='# Earlier version'

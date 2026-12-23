@@ -50,6 +50,12 @@ Look for `na_ledger_11x17in` under media-supported. If the server advertises it 
 
 [Microsoft admin consent](https://learn.microsoft.com/en-us/entra/identity-platform/v2-admin-consent) · [Transitive membership](https://learn.microsoft.com/en-us/graph/api/group-list-transitivemembers?view=graph-rest-1.0)
 
+## Computer reports
+
+The **Agent version** column compares the latest computer report with the agent served by this container. Windows shows a build ID derived from the PowerShell source. Macs show the package version. **Current** means the versions match. **Update available** means they differ, including after a server rollback. **Legacy** means an agent checked in without version support. **Not reported** means no computer version information has arrived since this feature was enabled. Open a computer to compare its reported version with the server version. Search the table by build ID or label to check rollout progress.
+
+**Overdue** begins after seven days without a check-in. The dashboard uses the same seven-day window. Printer verification, errors and cleanup still have separate status indicators. The shorter safety checks for cleanup and directory freshness are unchanged.
+
 ## Deployment
 
 ### macOS
@@ -68,7 +74,7 @@ For managed deployment, stage the same JSON as a root-owned file at `/Library/Ma
 
 Check `sudo launchctl print system/com.tinkervalley.trays` and `sudo tail /var/log/trays-agent.log`. To check in immediately use `sudo launchctl kickstart -k system/com.tinkervalley.trays`. To uninstall, boot out that service, remove `/Library/LaunchDaemons/com.tinkervalley.trays.plist`, the agent and JSON under `/Library/Application Support/Trays/` and any staged managed JSON, then run `sudo pkgutil --forget com.tinkervalley.trays`. Installed printers remain.
 
-To rebuild the reusable package on macOS with Xcode command line tools and Go, run `bash macos/build.sh`. Set APP_IDENTITY and INSTALLER_IDENTITY for Developer ID signing. Run `node tests/mac-smoke.cjs` after npm ci for a temporary server and simulated printers. Actual install testing runs only on an ephemeral GitHub-hosted Mac.
+Update `macos/VERSION` when releasing a new Mac agent. To rebuild the reusable package on macOS with Xcode command line tools and Go, run `bash macos/build.sh`. Set APP_IDENTITY and INSTALLER_IDENTITY for Developer ID signing. Run `node tests/mac-smoke.cjs` after npm ci for a temporary server and simulated printers. Actual install testing runs only on an ephemeral GitHub-hosted Mac.
 
 ### Windows
 
