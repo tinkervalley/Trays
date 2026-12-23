@@ -1,7 +1,7 @@
 param([string]$Installer)
 $ErrorActionPreference='Stop'
 if (!$env:RUNNER_TEMP) { throw 'Run in CI only' }
-$env:ProgramFiles = Split-Path $Installer
+$env:ProgramFiles = (Get-Item -LiteralPath (Split-Path $Installer)).FullName
 Import-Module ScheduledTasks
 # Validate the installer against the actual scheduler parameter sets without registering tasks.
 function global:Register-ScheduledTask {
@@ -63,7 +63,7 @@ function Get-ItemProperty { @{Session="$($bootTime.Ticks)";NextRun=[datetime]::M
 function Test-Path { $true }
 & $target -Scope Computer
 $launcher = Join-Path $env:ProgramFiles 'Trays\TraysUser-v1.exe'
-if ($global:traysUpdates -ne 1 -or $global:traysUserTask.Actions[0].Execute -ne $launcher) { throw 'User action was not migrated' }
+if ($global:traysUpdates -ne 1 -or $global:traysUserTask.Actions[0].Execute -ne $launcher) { throw "User action was not migrated: changes=$global:traysUpdates, principal=$($global:traysUserTask.Principal | Out-String), action=$($global:traysUserTask.Actions | Out-String)" }
 & $target -Scope Computer
 if ($global:traysUpdates -ne 1) { throw 'Rewrote migrated action' }
 $global:traysUserTask.Actions=$originalAction

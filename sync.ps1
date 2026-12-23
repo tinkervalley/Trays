@@ -6,13 +6,13 @@ $machine = $Scope -eq 'Computer'
 function Update-TraysUserTask {
     $root = Join-Path $env:ProgramFiles 'Trays'
     $file = Join-Path $root 'Sync.ps1'
-    if ($PSCommandPath -ne $file) { return }
+    if (!$PSCommandPath -or (Get-Item -LiteralPath $PSCommandPath).FullName -ne (Get-Item -LiteralPath $file).FullName) { return }
     $task = Get-ScheduledTask -TaskName 'Trays - User' -TaskPath '\' -ErrorAction Stop
     $launcher = Join-Path $root 'TraysUser-v1.exe'
     $old = $task.Actions[0]
     $ps = "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe"
     $expected = '-NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy RemoteSigned -File "{0}" -Scope User' -f $file
-    if ($task.Actions.Count -ne 1 -or !$task.Principal.GroupId -or $task.Principal.RunLevel -ne 'Limited') { return }
+    if ($task.Actions.Count -ne 1 -or !$task.Principal.GroupId -or [string]$task.Principal.RunLevel -notin @('Limited','0')) { return }
     $managed = $old.Execute -eq $launcher -and !$old.Arguments
     if (!$managed -and !($old.Execute -eq $ps -and $old.Arguments -eq $expected)) { return }
 
@@ -57,7 +57,7 @@ public static class TraysUser {
 }
 if ($machine) {
     try { Update-TraysUserTask }
-    catch { $taskWarning = "Could not update Trays - User launcher: $($_.Exception.Message)" }
+    catch { $taskWarning = "Could not update Trays - User launcher: $($_.Exception.Message)"; Write-Warning $taskWarning }
 }
 
 # A console-free parent must also start native tools without creating consoles.
