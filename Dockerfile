@@ -21,6 +21,6 @@ RUN npm ci --omit=dev
 COPY public public
 COPY macos/Trays.pkg macos/Trays.pkg
 COPY --from=mac-agent /trays-agent macos/trays-agent
-COPY integrations.js server.js policy.js bootstrap.ps1 sync.ps1 ./
+COPY integrations.js server.js policy.js bootstrap.ps1 sync.ps1 windows-update.ps1 ./
 EXPOSE 632 631 5353/udp
 ENTRYPOINT ["/usr/bin/tini","--","/root/start.sh"]

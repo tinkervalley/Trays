@@ -78,6 +78,37 @@ function Read-TraysTool($name,$arguments) {
 $registry = if ($machine) { 'HKLM:\SOFTWARE\Trays' } else { 'HKCU:\SOFTWARE\Trays' }
 if (!(Test-Path $registry)) { New-Item -Path $registry | Out-Null }
 $last = Get-ItemProperty -Path $registry
+# TRAYS_UPDATE_FUNCTIONS
+# The computer and user tasks share this file. Only the computer task updates it.
+# Check before the printer interval gate, even if the printer policy syncs daily.
+if ($machine -and $PSCommandPath) {
+    $root = Join-Path $env:ProgramFiles 'Trays'
+    $file = Join-Path $root 'Sync.ps1'
+    $now = [datetime]::UtcNow
+    $elapsed = $now.Ticks - [long]$last.AgentChecked
+    $updated = $false
+    # Allow one minute of scheduling jitter so the sixth five-minute wake qualifies.
+    if (($elapsed -lt 0 -or $elapsed -ge [timespan]::FromMinutes(29).Ticks) -and
+        [IO.File]::Exists($file) -and
+        (Get-Item -LiteralPath $PSCommandPath).FullName -eq (Get-Item -LiteralPath $file).FullName) {
+        try {
+            $server = 'TRAYS_ORIGIN'
+            $headers = @{ Authorization = 'Bearer TRAYS_TOKEN' }
+            $changed = Update-TraysAgent
+            # Record only successful checks. A failed download retries at the next wake.
+            Set-ItemProperty -Path $registry -Name AgentChecked -Value ($now.Ticks.ToString())
+            $updated = $changed
+        } catch {
+            $updateWarning = "Agent update deferred: $($_.Exception.Message)"
+            Write-Warning $updateWarning
+        }
+    }
+    if ($updated) {
+        # Continue this run with the newly verified copy and the same printer schedule.
+        & $file -Scope Computer
+        return
+    }
+}
 $boot = (Get-CimInstance Win32_OperatingSystem).LastBootUpTime.ToUniversalTime().Ticks
 $session = if ($machine) { "$boot" } else { "$boot-$(Read-TraysTool 'whoami.exe' '/logonid' | Select-Object -Last 1)" }
 if ($last.Session -eq $session -and [datetime]::UtcNow.Ticks -lt [long]$last.NextRun) { return }
@@ -89,6 +120,7 @@ $report = @{
     scope=$(if ($machine) {'Computer'} else {$identity.User.Value})
     errors=@(); actions=@(); verified=@()
 }
+if ($updateWarning) { $report.actions += $updateWarning }
 if ($taskWarning) { $report.actions += $taskWarning }
 # Managed is optional until the first successful installation. Read the key
 # as a whole because Get-ItemPropertyValue can throw for a missing value.

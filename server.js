@@ -173,13 +173,17 @@ const publicXml =
   "</Modulus><Exponent>" +
   b64(pub.e) +
   "</Exponent></RSAKeyValue>";
-const windowsClient = Buffer.from(
-  fs
-    .readFileSync("sync.ps1", "utf8")
-    .replace("TRAYS_ORIGIN", origin)
-    .replace("TRAYS_TOKEN", s.agent)
-    .replace("TRAYS_PUBLIC_KEY", publicXml),
-);
+// Both PowerShell entry points ship with the same verifier, including offline installs.
+const updateFunctions = fs.readFileSync("windows-update.ps1", "utf8");
+function windowsScript(path) {
+  return fs
+    .readFileSync(path, "utf8")
+    .replace("# TRAYS_UPDATE_FUNCTIONS", () => updateFunctions)
+    .replaceAll("TRAYS_ORIGIN", () => origin)
+    .replaceAll("TRAYS_TOKEN", () => s.agent)
+    .replaceAll("TRAYS_PUBLIC_KEY", () => publicXml);
+}
+const windowsClient = Buffer.from(windowsScript("sync.ps1"));
 const digest = hash(windowsClient).toString("base64");
 app.post("/windows/agent", (req, res) => {
   if (!check(req.headers.authorization, "Bearer " + s.agent))
@@ -484,15 +488,7 @@ app.get("/mac/Trays.zip", (_, res) => {
   zip.end();
 });
 app.get("/install", (req, res) => {
-  res
-    .attachment("Install-Trays.ps1")
-    .send(
-      fs
-        .readFileSync("bootstrap.ps1", "utf8")
-        .replace("TRAYS_ORIGIN", origin)
-        .replace("TRAYS_TOKEN", s.agent)
-        .replace("TRAYS_PUBLIC_KEY", publicXml),
-    );
+  res.attachment("Install-Trays.ps1").send(windowsScript("bootstrap.ps1"));
 });
 let syncing;
 async function sync() {

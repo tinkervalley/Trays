@@ -59,7 +59,13 @@ function global:Get-ScheduledTask { param($TaskName,$TaskPath) if ($TaskName -ne
 function global:Set-ScheduledTask { param($TaskName,$TaskPath,$Action) if ($TaskName -ne 'Trays - User' -or $TaskPath -ne '\') { throw 'Unexpected task' }; $global:traysUserTask.Actions=@($Action); $global:traysUpdates++ }
 $bootTime = [datetime]::UtcNow
 function Get-CimInstance { @{LastBootUpTime=$bootTime} }
-function Get-ItemProperty { @{Session="$($bootTime.Ticks)";NextRun=[datetime]::MaxValue.Ticks} }
+$global:agentChecked = 0
+function Get-ItemProperty { @{Session="$($bootTime.Ticks)";NextRun=[datetime]::MaxValue.Ticks;AgentChecked=$global:agentChecked} }
+function Set-ItemProperty {
+    param($Path,$Name,$Value)
+    if ($Name -ne 'AgentChecked' -or $Path -ne 'HKLM:\SOFTWARE\Trays') { throw 'Unexpected registry write' }
+    $global:agentChecked = [long]$Value
+}
 function Test-Path { $true }
 & $target -Scope Computer
 $launcher = Join-Path $env:ProgramFiles 'Trays\TraysUser-v1.exe'
@@ -69,6 +75,24 @@ if ($global:traysUpdates -ne 1) { throw 'Rewrote migrated action' }
 $global:traysUserTask.Actions=$originalAction
 & $target -Scope Computer
 if ($global:traysUpdates -ne 2) { throw 'Failed to migrate again after startup GPO' }
+# The printer sync is still gated. The independent SYSTEM timer must update anyway.
+if (!$global:agentChecked -or $global:trayslast.script) { throw 'First scheduled check failed' }
+$stale = $original + "`r`n# Older build"
+[IO.File]::WriteAllText($target,$stale)
+$global:agentChecked = [datetime]::UtcNow.AddMinutes(-25).Ticks
+& $target -Scope Computer
+if ([IO.File]::ReadAllText($target) -ne $stale) { throw 'Updated before due' }
+$global:agentChecked = [datetime]::UtcNow.AddMinutes(-30).Ticks
+$prior = $global:agentChecked
+foreach ($modeName in 'tamper','offline','replay') {
+    $global:traysmode=$modeName
+    & $target -Scope Computer
+    if ([IO.File]::ReadAllText($target) -ne $stale -or $global:agentChecked -ne $prior) { throw "Failed scheduled update handling: $modeName" }
+}
+$global:traysmode='online'
+& $target -Scope Computer
+if ([IO.File]::ReadAllText($target) -ne $original -or [IO.File]::ReadAllText("$target.previous") -ne $stale -or $global:agentChecked -le $prior) { throw 'Scheduled agent update failed' }
+Write-Host 'Independent scheduled update and retry passed'
 $agentBytes = [IO.File]::ReadAllBytes($launcher)
 $pe = [BitConverter]::ToInt32($agentBytes,60)
 if ([BitConverter]::ToUInt16($agentBytes,$pe+92) -ne 2) { throw 'Expected Windows GUI subsystem' }
